@@ -3,7 +3,8 @@ use crate::{
     kem::*,
     kex::{Decapsulated, Encapsulated, PublicKey, SecretKey},
     params::*,
-    CryptoRng, RngCore,
+    TryCryptoRng,
+    TryRngCore,
 };
 
 /// Keypair generation with a provided RNG.
@@ -12,13 +13,13 @@ use crate::{
 /// ```
 /// # use pqc_kyber::*;
 /// # fn main() -> Result<(), KyberError> {
-/// let mut rng = rand::thread_rng();
+/// let mut rng = rand::rng();
 /// let keys = keypair(&mut rng)?;
 /// # Ok(())}
 /// ```
 pub fn keypair<R>(rng: &mut R) -> Result<Keypair, KyberError>
 where
-    R: RngCore + CryptoRng,
+    R: TryCryptoRng,
 {
     let mut public = [0u8; KYBER_PUBLICKEYBYTES];
     let mut secret = [0u8; KYBER_SECRETKEYBYTES];
@@ -33,14 +34,14 @@ where
 /// ```
 /// # use pqc_kyber::*;
 /// # fn main() -> Result<(), KyberError> {
-/// let mut rng = rand::thread_rng();
+/// let mut rng = rand::rng();
 /// let keys = keypair(&mut rng)?;
 /// let (ciphertext, shared_secret) = encapsulate(&keys.public, &mut rng)?;
 /// # Ok(())}
 /// ```
 pub fn encapsulate<R>(pk: &[u8], rng: &mut R) -> Encapsulated
 where
-    R: CryptoRng + RngCore,
+    R: TryCryptoRng,
 {
     if pk.len() != KYBER_PUBLICKEYBYTES {
         return Err(KyberError::InvalidInput);
@@ -58,7 +59,7 @@ where
 /// ```
 /// # use pqc_kyber::*;
 /// # fn main() -> Result<(), KyberError> {
-/// let mut rng = rand::thread_rng();
+/// let mut rng = rand::rng();
 /// let keys = keypair(&mut rng)?;
 /// let (ct, ss1) = encapsulate(&keys.public, &mut rng)?;
 /// let ss2 = decapsulate(&ct, &keys.secret)?;
@@ -88,7 +89,7 @@ impl Keypair {
     /// ```
     /// # use pqc_kyber::*;
     /// # fn main() -> Result<(), KyberError> {
-    /// let mut rng = rand::thread_rng();
+    /// let mut rng = rand::rng();
     /// let keys = Keypair::generate(&mut rng)?;
     /// # let empty_keys = Keypair{
     ///   public: [0u8; KYBER_PUBLICKEYBYTES], secret: [0u8; KYBER_SECRETKEYBYTES]
@@ -96,25 +97,24 @@ impl Keypair {
     /// # assert!(empty_keys != keys);
     /// # Ok(()) }
     /// ```
-    pub fn generate<R: CryptoRng + RngCore>(rng: &mut R) -> Result<Keypair, KyberError> {
+    pub fn generate<R: TryCryptoRng>(rng: &mut R) -> Result<Keypair, KyberError> {
         keypair(rng)
     }
 }
 
 struct DummyRng {}
-impl CryptoRng for DummyRng {}
-impl RngCore for DummyRng {
-    fn next_u32(&mut self) -> u32 {
-        panic!()
+impl TryCryptoRng for DummyRng {}
+impl TryRngCore for DummyRng {
+    type Error = &'static str;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        Err("DummyRng does not support next_u32")
     }
-    fn next_u64(&mut self) -> u64 {
-        panic!()
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        Err("DummyRng does not support next_u64")
     }
-    fn try_fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        panic!()
-    }
-    fn fill_bytes(&mut self, _dest: &mut [u8]) {
-        panic!()
+    fn try_fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), Self::Error> {
+        Err("DummyRng does not support filling bytes")
     }
 }
 

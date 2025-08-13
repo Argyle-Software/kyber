@@ -1,6 +1,5 @@
 use crate::rng::randombytes;
-use crate::{error::KyberError, indcpa::*, params::*, symmetric::*, verify::*};
-use rand_core::{CryptoRng, RngCore};
+use crate::{error::KyberError, indcpa::*, params::*, symmetric::*, verify::*, TryCryptoRng};
 
 /// Name:  crypto_kem_keypair
 ///
@@ -16,7 +15,7 @@ pub fn crypto_kem_keypair<R>(
     _seed: Option<(&[u8], &[u8])>,
 ) -> Result<(), KyberError>
 where
-    R: RngCore + CryptoRng,
+    R: TryCryptoRng,
 {
     const PK_START: usize = KYBER_SECRETKEYBYTES - (2 * KYBER_SYMBYTES);
     const SK_START: usize = KYBER_SECRETKEYBYTES - KYBER_SYMBYTES;
@@ -51,7 +50,7 @@ pub fn crypto_kem_enc<R>(
     _seed: Option<&[u8]>,
 ) -> Result<(), KyberError>
 where
-    R: RngCore + CryptoRng,
+    R: TryCryptoRng,
 {
     let mut kr = [0u8; 2 * KYBER_SYMBYTES];
     let mut buf = [0u8; 2 * KYBER_SYMBYTES];

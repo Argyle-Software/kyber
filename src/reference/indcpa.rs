@@ -1,5 +1,5 @@
 use crate::rng::randombytes;
-use crate::{params::*, poly::*, polyvec::*, symmetric::*, CryptoRng, KyberError, RngCore};
+use crate::{params::*, poly::*, polyvec::*, symmetric::*, KyberError, TryCryptoRng};
 
 /// Name:  pack_pk
 ///
@@ -175,7 +175,7 @@ pub fn indcpa_keypair<R>(
     _rng: &mut R,
 ) -> Result<(), KyberError>
 where
-    R: CryptoRng + RngCore,
+    R: TryCryptoRng,
 {
     let mut a = [Polyvec::new(); KYBER_K];
     let (mut e, mut pkpv, mut skpv) = (Polyvec::new(), Polyvec::new(), Polyvec::new());

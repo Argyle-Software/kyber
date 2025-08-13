@@ -4,7 +4,7 @@ use pqc_kyber::*;
 
 // Benchmarking key generation
 fn keypair(c: &mut Criterion) {
-    let mut _rng = rand::thread_rng(); //placeholder
+    let mut _rng = rand::rng(); //placeholder
     let mut pk = [0u8; KYBER_PUBLICKEYBYTES];
     let mut sk = [0u8; KYBER_SECRETKEYBYTES];
     let bufs = Some(([1u8; 32].as_slice(), [255u8; 32].as_slice()));
@@ -20,7 +20,7 @@ fn encap(c: &mut Criterion) {
     let mut ct = [0u8; KYBER_CIPHERTEXTBYTES];
     let mut ss = [0u8; KYBER_SSBYTES];
     let pk = crate::decode_hex(PK);
-    let mut _rng = rand::thread_rng();
+    let mut _rng = rand::rng();
     let encap_buf = Some([255u8; 32].as_slice());
     c.bench_function("Encapsulate", |b| {
         b.iter(|| {

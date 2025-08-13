@@ -1,7 +1,7 @@
 use pqc_kyber::*;
 
 fn main() -> Result<(), KyberError> {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     let mut alice = Uake::new();
     let mut bob = Uake::new();

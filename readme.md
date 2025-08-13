@@ -70,7 +70,7 @@ assert_eq!(shared_secret_alice, shared_secret_bob);
 
 ### Unilaterally Authenticated Key Exchange
 ```rust
-let mut rng = rand::thread_rng();
+let mut rng = rand::rng();
 
 // Initialize the key exchange structs
 let mut alice = Uake::new();

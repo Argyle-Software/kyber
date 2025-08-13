@@ -39,7 +39,7 @@
 //! ```
 //! # use pqc_kyber::*;
 //! # fn main() -> Result<(),KyberError> {
-//! # let mut rng = rand::thread_rng();
+//! # let mut rng = rand::rng();
 //! // Generate Keypair
 //! let keys_bob = keypair(&mut rng)?;
 //!
@@ -59,7 +59,7 @@
 //! ```
 //! # use pqc_kyber::*;
 //! # fn main() -> Result<(),KyberError> {
-//! let mut rng = rand::thread_rng();
+//! let mut rng = rand::rng();
 //!
 //! // Initialize the key exchange structs
 //! let mut alice = Uake::new();
@@ -91,7 +91,7 @@
 //! ```
 //! # use pqc_kyber::*;
 //! # fn main() -> Result<(),KyberError> {
-//! # let mut rng = rand::thread_rng();
+//! # let mut rng = rand::rng();
 //! let mut alice = Ake::new();
 //! let mut bob = Ake::new();
 //!
@@ -158,7 +158,7 @@ pub use params::{
     KYBER_90S, KYBER_CIPHERTEXTBYTES, KYBER_K, KYBER_PUBLICKEYBYTES, KYBER_SECRETKEYBYTES,
     KYBER_SSBYTES, KYBER_SYMBYTES,
 };
-pub use rand_core::{CryptoRng, RngCore};
+pub use rand_core::{TryCryptoRng, TryRngCore};
 
 // Feature hack to expose private functions for the Known Answer Tests
 // and fuzzing. Will fail to compile if used outside `cargo test` or
