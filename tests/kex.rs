@@ -5,7 +5,7 @@ use utils::*;
 // Kyber struct uake and ake functions
 #[test]
 fn uake_valid() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Uake::new();
     let mut bob = Uake::new();
     let bob_keys = keypair(&mut rng).unwrap();
@@ -20,7 +20,7 @@ fn uake_valid() {
 // Corrupted ciphertext sent to bob, 4 bytes modified
 #[test]
 fn uake_invalid_client_init_ciphertext() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Uake::new();
     let mut bob = Uake::new();
     let bob_keys = keypair(&mut rng).unwrap();
@@ -35,7 +35,7 @@ fn uake_invalid_client_init_ciphertext() {
 // Corrupted public key sent to bob, detected by Alice
 #[test]
 fn uake_invalid_client_init_publickey() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Uake::new();
     let mut bob = Uake::new();
     let bob_keys = keypair(&mut rng).unwrap();
@@ -51,7 +51,7 @@ fn uake_invalid_client_init_publickey() {
 // Corrupted ciphertext sent back to Alice
 #[test]
 fn uake_invalid_server_send_ciphertext() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Uake::new();
     let mut bob = Uake::new();
     let bob_keys = keypair(&mut rng).unwrap();
@@ -68,7 +68,7 @@ fn uake_invalid_server_send_ciphertext() {
 
 #[test]
 fn ake_valid() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Ake::new();
     let mut bob = Ake::new();
     let alice_keys = keypair(&mut rng).unwrap();
@@ -85,7 +85,7 @@ fn ake_valid() {
 
 #[test]
 fn ake_invalid_client_init_ciphertext() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Ake::new();
     let mut bob = Ake::new();
     let alice_keys = keypair(&mut rng).unwrap();
@@ -100,7 +100,7 @@ fn ake_invalid_client_init_ciphertext() {
 
 #[test]
 fn ake_invalid_client_init_publickey() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Ake::new();
     let mut bob = Ake::new();
     let alice_keys = keypair(&mut rng).unwrap();
@@ -118,7 +118,7 @@ fn ake_invalid_client_init_publickey() {
 
 #[test]
 fn ake_invalid_server_send_first_ciphertext() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Ake::new();
     let mut bob = Ake::new();
     let alice_keys = keypair(&mut rng).unwrap();
@@ -136,7 +136,7 @@ fn ake_invalid_server_send_first_ciphertext() {
 
 #[test]
 fn ake_invalid_server_send_second_ciphertext() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Ake::new();
     let mut bob = Ake::new();
     let alice_keys = keypair(&mut rng).unwrap();
@@ -159,7 +159,7 @@ fn ake_uake_failed_randombytes_keypair() {
 // Rng function fails on Alice's client init function
 #[test]
 fn uake_failed_randombytes_client_init() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Uake::new();
     let bob_keys = keypair(&mut rng).unwrap();
     let mut rng = FailingRng::default();
@@ -172,7 +172,7 @@ fn uake_failed_randombytes_client_init() {
 // Rng function fails on Bob's server receive function
 #[test]
 fn uake_failed_randombytes_server_receive() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Uake::new();
     let mut bob = Uake::new();
     let bob_keys = keypair(&mut rng).unwrap();
@@ -186,7 +186,7 @@ fn uake_failed_randombytes_server_receive() {
 
 #[test]
 fn ake_failed_randombytes_client_init() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Ake::new();
     let bob_keys = keypair(&mut rng).unwrap();
     let mut rng = FailingRng::default();
@@ -198,7 +198,7 @@ fn ake_failed_randombytes_client_init() {
 
 #[test]
 fn ake_failed_randombytes_server_receive() {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut alice = Ake::new();
     let mut bob = Ake::new();
     let alice_keys = keypair(&mut rng).unwrap();

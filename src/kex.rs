@@ -1,5 +1,4 @@
-use crate::{kem::*, params::*, symmetric::kdf, KyberError};
-use rand_core::{CryptoRng, RngCore};
+use crate::{kem::*, params::*, symmetric::kdf, KyberError, TryCryptoRng};
 #[cfg(feature = "zeroize")]
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -40,7 +39,7 @@ type Eska = [u8; KYBER_SECRETKEYBYTES];
 /// ```
 /// # use pqc_kyber::*;
 /// # fn main() -> Result<(),KyberError> {
-/// let mut rng = rand::thread_rng();
+/// let mut rng = rand::rng();
 ///
 /// let mut alice = Uake::new();
 /// let mut bob = Uake::new();
@@ -93,7 +92,7 @@ impl Uake {
     /// ```
     /// # use pqc_kyber::*;
     /// # fn main() -> Result<(),KyberError> {
-    /// let mut rng = rand::thread_rng();
+    /// let mut rng = rand::rng();
     /// let mut alice = Uake::new();
     /// let bob_keys = keypair(&mut rng)?;
     /// let client_init = alice.client_init(&bob_keys.public, &mut rng)?;
@@ -105,7 +104,7 @@ impl Uake {
         rng: &mut R,
     ) -> Result<UakeSendInit, KyberError>
     where
-        R: CryptoRng + RngCore,
+        R: TryCryptoRng,
     {
         uake_init_a(
             &mut self.send_a,
@@ -121,7 +120,7 @@ impl Uake {
     /// ```
     /// # use pqc_kyber::*;
     /// # fn main() -> Result<(),KyberError> {
-    /// # let mut rng = rand::thread_rng();
+    /// # let mut rng = rand::rng();
     /// let mut alice = Uake::new();
     /// let mut bob = Uake::new();
     /// let mut bob_keys = keypair(&mut rng)?;
@@ -135,7 +134,7 @@ impl Uake {
         rng: &mut R,
     ) -> Result<UakeSendResponse, KyberError>
     where
-        R: CryptoRng + RngCore,
+        R: TryCryptoRng,
     {
         uake_shared_b(
             &mut self.send_b,
@@ -152,7 +151,7 @@ impl Uake {
     /// ```
     /// # use pqc_kyber::*;
     /// # fn main() -> Result<(),KyberError> {
-    /// # let mut rng = rand::thread_rng();
+    /// # let mut rng = rand::rng();
     /// # let mut alice = Uake::new();
     /// # let mut bob = Uake::new();
     /// # let bob_keys = keypair(&mut rng)?;
@@ -173,7 +172,7 @@ impl Uake {
 /// ```
 /// # use pqc_kyber::*;
 /// # fn main() -> Result<(),KyberError> {
-/// let mut rng = rand::thread_rng();
+/// let mut rng = rand::rng();
 ///
 /// let mut alice = Ake::new();
 /// let mut bob = Ake::new();
@@ -228,7 +227,7 @@ impl Ake {
     /// ```
     /// # use pqc_kyber::*;
     /// # fn main() -> Result<(),KyberError> {
-    /// let mut rng = rand::thread_rng();
+    /// let mut rng = rand::rng();
     /// let mut alice = Ake::new();
     /// let bob_keys = keypair(&mut rng)?;
     /// let client_init = alice.client_init(&bob_keys.public, &mut rng)?;
@@ -240,7 +239,7 @@ impl Ake {
         rng: &mut R,
     ) -> Result<AkeSendInit, KyberError>
     where
-        R: CryptoRng + RngCore,
+        R: TryCryptoRng,
     {
         ake_init_a(
             &mut self.send_a,
@@ -256,7 +255,7 @@ impl Ake {
     /// ```
     /// # use pqc_kyber::*;
     /// # fn main() -> Result<(),KyberError> {
-    /// # let mut rng = rand::thread_rng();
+    /// # let mut rng = rand::rng();
     /// let mut alice = Ake::new();
     /// let mut bob = Ake::new();
     /// let alice_keys = keypair(&mut rng)?;
@@ -272,7 +271,7 @@ impl Ake {
         rng: &mut R,
     ) -> Result<AkeSendResponse, KyberError>
     where
-        R: CryptoRng + RngCore,
+        R: TryCryptoRng,
     {
         ake_shared_b(
             &mut self.send_b,
@@ -290,7 +289,7 @@ impl Ake {
     /// ```
     /// # use pqc_kyber::*;
     /// # fn main() -> Result<(),KyberError> {
-    /// # let mut rng = rand::thread_rng();
+    /// # let mut rng = rand::rng();
     /// # let mut alice = Ake::new();
     /// # let mut bob = Ake::new();
     /// # let alice_keys = keypair(&mut rng)?;
@@ -325,7 +324,7 @@ fn uake_init_a<R>(
     rng: &mut R,
 ) -> Result<(), KyberError>
 where
-    R: CryptoRng + RngCore,
+    R: TryCryptoRng,
 {
     crypto_kem_keypair(send, sk, rng, None)?;
     crypto_kem_enc(&mut send[KYBER_PUBLICKEYBYTES..], tk, pkb, rng, None)?;
@@ -341,7 +340,7 @@ fn uake_shared_b<R>(
     rng: &mut R,
 ) -> Result<(), KyberError>
 where
-    R: CryptoRng + RngCore,
+    R: TryCryptoRng,
 {
     let mut buf = [0u8; 2 * KYBER_SYMBYTES];
     crypto_kem_enc(send, &mut buf, recv, rng, None)?;
@@ -372,7 +371,7 @@ fn ake_init_a<R>(
     rng: &mut R,
 ) -> Result<(), KyberError>
 where
-    R: CryptoRng + RngCore,
+    R: TryCryptoRng,
 {
     crypto_kem_keypair(send, sk, rng, None)?;
     crypto_kem_enc(&mut send[KYBER_PUBLICKEYBYTES..], tk, pkb, rng, None)?;
@@ -389,7 +388,7 @@ fn ake_shared_b<R>(
     rng: &mut R,
 ) -> Result<(), KyberError>
 where
-    R: CryptoRng + RngCore,
+    R: TryCryptoRng,
 {
     let mut buf = [0u8; 3 * KYBER_SYMBYTES];
     crypto_kem_enc(send, &mut buf, recv, rng, None)?;

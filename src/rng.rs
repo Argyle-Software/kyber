@@ -5,7 +5,7 @@ use rand_core::*;
 /// RngCore trait and CryptoRng marker trait requirements
 pub fn randombytes<R>(x: &mut [u8], len: usize, rng: &mut R) -> Result<(), KyberError>
 where
-    R: RngCore + CryptoRng,
+    R: TryCryptoRng,
 {
     match rng.try_fill_bytes(&mut x[..len]) {
         Ok(_) => Ok(()),

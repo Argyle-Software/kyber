@@ -9,7 +9,7 @@ use pqc_kyber::*;
 #[test]
 fn keypairs() {
     let kats = build_kats();
-    let mut _rng = rand::thread_rng(); // placeholder
+    let mut _rng = rand::rng(); // placeholder
     for kat in kats {
         let known_pk = decode_hex(&kat.pk);
         let known_sk = decode_hex(&kat.sk);
@@ -28,7 +28,7 @@ fn keypairs() {
 #[test]
 fn encaps() {
     let kats = build_kats();
-    let mut _rng = rand::thread_rng(); // placeholder
+    let mut _rng = rand::rng(); // placeholder
     for kat in kats {
         let known_ss = decode_hex(&kat.ss);
         let pk = decode_hex(&kat.pk);

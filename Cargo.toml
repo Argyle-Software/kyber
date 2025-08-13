@@ -12,24 +12,23 @@ keywords = ["kyber", "kem", "key-exchange", "kex", "post-quantum"]
 readme = "readme.md"
 
 [dependencies]
-rand_core = { version = "0.6.4",  default-features = false }
+rand_core = { version = "0.9",  default-features = false }
 wasm-bindgen = { version = "0.2.87", optional = true }
 sha2 = { version = "0.10.7", optional = true , default-features = false }
-getrandom = {version = "0.2.10", features = ["js"], optional = true }
+getrandom = {version = "0.3", features = ["wasm_js"], optional = true }
 zeroize = { version = "1.6.0", features = ["derive"], optional = true }
 aes = { version = "0.8.3", optional = true }
 ctr = { version = "0.9.2", optional = true }
 # Optional dev-deps, see https://github.com/rust-lang/cargo/issues/1596
-criterion = { version = "0.4.0", features = ["html_reports"], optional = true } 
+criterion = { version = "0.7.0", features = ["html_reports"], optional = true }
 
 [dependencies.rand]
-version = "0.8.5"
+version = "0.9"
 default-features = false
-features = ["getrandom"]
 optional = true
 
 [dev-dependencies]
-rand = "0.8.5"
+rand = "0.9"
 
 [build-dependencies]
 cc = {version = "1.0.73", optional = true }
