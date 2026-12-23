@@ -63,7 +63,6 @@ for level in "${LEVELS[@]}"; do
       feat=${level:+"$level"}${opt:+",$opt"}${nine:+",$nine"}
       announce "$name"
       RUSTFLAGS=$RUSTFLAGS cargo test --features $feat
-      break;
     done
   done
 done
