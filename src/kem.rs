@@ -118,3 +118,66 @@ pub fn crypto_kem_dec(ss: &mut [u8], ct: &[u8], sk: &[u8]) -> () {
     // hash concatenation of pre-k and H(c) to k
     kdf(ss, &kr, 2 * KYBER_SYMBYTES);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // cmov must copy every byte when b == 1 and none when b == 0, for
+    // lengths on both sides of the 32 byte vector width.
+    #[test]
+    fn cmov_copies_only_when_set() {
+        for len in [0usize, 1, 31, 32, 33, 64, 95] {
+            let mut x = [0u8; 96];
+            let mut orig = [0u8; 96];
+            for i in 0..96 {
+                x[i] = i as u8 ^ 0xA5;
+                orig[i] = (i as u8).wrapping_mul(7);
+            }
+
+            let mut r = orig;
+            cmov(&mut r, &x, len, 0);
+            assert_eq!(r, orig, "cmov modified r with b = 0, len = {}", len);
+
+            let mut r = orig;
+            cmov(&mut r, &x, len, 1);
+            assert_eq!(
+                &r[..len],
+                &x[..len],
+                "cmov skipped bytes with b = 1, len = {}",
+                len
+            );
+            assert_eq!(&r[len..], &orig[len..], "cmov wrote past len = {}", len);
+        }
+    }
+
+    // Regression test for RUSTSEC-2026-0290. Decapsulating an invalid
+    // ciphertext must return the implicit rejection key KDF(z || H(c)),
+    // which is independent of the decrypted plaintext.
+    #[test]
+    fn decaps_invalid_ciphertext_uses_implicit_rejection() {
+        let mut rng = rand::thread_rng();
+        let mut pk = [0u8; KYBER_PUBLICKEYBYTES];
+        let mut sk = [0u8; KYBER_SECRETKEYBYTES];
+        let mut ct = [0u8; KYBER_CIPHERTEXTBYTES];
+        let mut ss = [0u8; KYBER_SSBYTES];
+        crypto_kem_keypair(&mut pk, &mut sk, &mut rng, None).unwrap();
+        crypto_kem_enc(&mut ct, &mut ss, &pk, &mut rng, None).unwrap();
+
+        for flip in [0usize, KYBER_CIPHERTEXTBYTES / 2, KYBER_CIPHERTEXTBYTES - 1] {
+            let mut bad_ct = ct;
+            bad_ct[flip] ^= 1;
+
+            let mut expected = [0u8; KYBER_SSBYTES];
+            let mut z_hc = [0u8; 2 * KYBER_SYMBYTES];
+            z_hc[..KYBER_SYMBYTES].copy_from_slice(&sk[KYBER_SECRETKEYBYTES - KYBER_SYMBYTES..]);
+            hash_h(&mut z_hc[KYBER_SYMBYTES..], &bad_ct, KYBER_CIPHERTEXTBYTES);
+            kdf(&mut expected, &z_hc, 2 * KYBER_SYMBYTES);
+
+            let mut got = [0u8; KYBER_SSBYTES];
+            crypto_kem_dec(&mut got, &bad_ct, &sk);
+            assert_eq!(got, expected, "implicit rejection not applied");
+            assert_ne!(got, ss);
+        }
+    }
+}
