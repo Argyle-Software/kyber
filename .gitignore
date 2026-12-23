@@ -5,7 +5,7 @@ Cargo.lock
 package-lock.json
 /tests/KAT/tvecs*
 /tests/KAT/SHA256SUMS
-/test/KAT/kyber
+/tests/KAT/kyber
 /fuzz/hfuzz_target
 /fuzz/hfuzz_workspace
 /fuzz/target
