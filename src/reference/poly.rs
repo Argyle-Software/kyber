@@ -41,7 +41,6 @@ pub fn poly_compress(r: &mut [u8], a: Poly) {
                     // map to positive standard representatives
                     u = a.coeffs[8 * i + j];
                     u += (u >> 15) & KYBER_Q as i16;
-                    /* t[j] = (((((u as u16) << 4) + KYBER_Q as u16 / 2) / KYBER_Q as u16) & 15) as u8; */
                     d0 = ((u as u16) << 4) as u32;
                     d0 = d0.wrapping_add(1665);
                     d0 = d0.wrapping_mul(80635);
@@ -61,7 +60,6 @@ pub fn poly_compress(r: &mut [u8], a: Poly) {
                     // map to positive standard representatives
                     u = a.coeffs[8 * i + j];
                     u += (u >> 15) & KYBER_Q as i16;
-                    /* t[j] = (((((u as u32) << 5) + KYBER_Q as u32 / 2) / KYBER_Q as u32) & 31) as u8; */
                     d0 = ((u as u32) << 5) as u32;
                     d0 = d0.wrapping_add(1664);
                     d0 = d0.wrapping_mul(40318);
@@ -311,20 +309,95 @@ pub fn poly_frommsg(r: &mut Poly, msg: &[u8]) {
 /// Arguments:   - [u8] msg: output message
 ///  - const poly *a:  input polynomial
 pub fn poly_tomsg(msg: &mut [u8], a: Poly) {
+    let mut c: i16;
     let mut t: u32;
 
     for i in 0..KYBER_N / 8 {
         msg[i] = 0;
         for j in 0..8 {
-            t = a.coeffs[8 * i + j] as u32;
-            // t += (t >> 15) & KYBER_Q as i16;
-            // t = (((t << 1) + KYBER_Q as i16 / 2) / KYBER_Q as i16) & 1;
-            t <<= 1;
+            // map to positive standard representatives
+            c = a.coeffs[8 * i + j];
+            c += (c >> 15) & KYBER_Q as i16;
+            // Division free rounding of 2c/q, see https://kyberslash.cr.yp.to
+            t = (c as u32) << 1;
             t = t.wrapping_add(1665);
             t = t.wrapping_mul(80635);
             t >>= 28;
             t &= 1;
             msg[i] |= (t << j) as u8;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const Q: i32 = KYBER_Q as i32;
+
+    // Every polynomial needed to cover each coefficient value in (-q, q)
+    fn all_inputs() -> impl Iterator<Item = Poly> {
+        (-(Q - 1)..Q).step_by(KYBER_N).map(|start| {
+            let mut p = Poly::new();
+            for i in 0..KYBER_N {
+                p.coeffs[i] = core::cmp::min(start + i as i32, Q - 1) as i16;
+            }
+            p
+        })
+    }
+
+    fn unpack(bytes: &[u8], d: usize, i: usize) -> u32 {
+        let mut v = 0u32;
+        for b in 0..d {
+            let bit = i * d + b;
+            v |= (((bytes[bit / 8] >> (bit % 8)) & 1) as u32) << b;
+        }
+        v
+    }
+
+    // The division-free compression (KyberSlash fix) must agree with the
+    // specified rounding division for every possible coefficient.
+    #[test]
+    fn poly_compress_matches_division() {
+        let d = KYBER_POLYCOMPRESSEDBYTES * 8 / KYBER_N;
+        for p in all_inputs() {
+            let mut r = [0u8; KYBER_POLYCOMPRESSEDBYTES];
+            poly_compress(&mut r, p);
+            for i in 0..KYBER_N {
+                let x = (p.coeffs[i] as i32).rem_euclid(Q) as u32;
+                let want = (((x << d) + Q as u32 / 2) / Q as u32) & ((1 << d) - 1);
+                assert_eq!(unpack(&r, d, i), want, "coeff {}", p.coeffs[i]);
+            }
+        }
+    }
+
+    #[test]
+    fn poly_tomsg_matches_division() {
+        for p in all_inputs() {
+            let mut msg = [0u8; KYBER_SYMBYTES];
+            poly_tomsg(&mut msg, p);
+            for i in 0..KYBER_N {
+                let x = (p.coeffs[i] as i32).rem_euclid(Q) as u32;
+                let want = (((x << 1) + Q as u32 / 2) / Q as u32) & 1;
+                assert_eq!(unpack(&msg, 1, i), want, "coeff {}", p.coeffs[i]);
+            }
+        }
+    }
+
+    #[test]
+    fn poly_frommsg_roundtrip() {
+        let mut msg = [0u8; KYBER_SYMBYTES];
+        for i in 0..KYBER_SYMBYTES {
+            msg[i] = (i as u8).wrapping_mul(0x9D) ^ 0x5A;
+        }
+        let mut p = Poly::new();
+        poly_frommsg(&mut p, &msg);
+        for i in 0..KYBER_N {
+            let bit = (msg[i / 8] >> (i % 8)) & 1;
+            assert_eq!(p.coeffs[i], bit as i16 * ((KYBER_Q as i16 + 1) / 2));
+        }
+        let mut out = [0u8; KYBER_SYMBYTES];
+        poly_tomsg(&mut out, p);
+        assert_eq!(out, msg);
     }
 }

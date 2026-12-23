@@ -33,7 +33,6 @@ pub fn polyvec_compress(r: &mut [u8], a: Polyvec) {
                 for k in 0..8 {
                     t[k] = a.vec[i].coeffs[8 * j + k] as u16;
                     t[k] = t[k].wrapping_add((((t[k] as i16) >> 15) & KYBER_Q as i16) as u16);
-                    /*t[k] = (((((t[k] as u32) << 11) + KYBER_Q as u32 / 2) / KYBER_Q as u32) & 0x7ff) as u16; */
                     d0 = t[k] as u64;
                     d0 <<= 11;
                     d0 = d0.wrapping_add(1664);
@@ -67,7 +66,6 @@ pub fn polyvec_compress(r: &mut [u8], a: Polyvec) {
                 for k in 0..4 {
                     t[k] = a.vec[i].coeffs[4 * j + k] as u16;
                     t[k] = t[k].wrapping_add((((t[k] as i16) >> 15) & KYBER_Q as i16) as u16);
-                    /* t[k] = (((((t[k] as u32) << 10) + KYBER_Q as u32 / 2) / KYBER_Q as u32) & 0x3ff) as u16; */
                     d0 = t[k] as u64;
                     d0 <<= 10;
                     d0 = d0.wrapping_add(1665);
@@ -227,5 +225,40 @@ pub fn polyvec_reduce(r: &mut Polyvec) {
 pub fn polyvec_add(r: &mut Polyvec, b: &Polyvec) {
     for i in 0..KYBER_K {
         poly_add(&mut r.vec[i], &b.vec[i]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The division-free compression (KyberSlash fix) must agree with the
+    // specified rounding division for every possible coefficient.
+    #[test]
+    fn polyvec_compress_matches_division() {
+        const Q: i32 = KYBER_Q as i32;
+        let d = KYBER_POLYVECCOMPRESSEDBYTES * 8 / (KYBER_K * KYBER_N);
+        let mut start = -(Q - 1);
+        while start < Q {
+            let mut a = Polyvec::new();
+            for i in 0..KYBER_K * KYBER_N {
+                a.vec[i / KYBER_N].coeffs[i % KYBER_N] =
+                    core::cmp::min(start + i as i32, Q - 1) as i16;
+            }
+            let mut r = [0u8; KYBER_POLYVECCOMPRESSEDBYTES];
+            polyvec_compress(&mut r, a);
+            for i in 0..KYBER_K * KYBER_N {
+                let c = a.vec[i / KYBER_N].coeffs[i % KYBER_N];
+                let x = (c as i32).rem_euclid(Q) as u64;
+                let want = (((x << d) + Q as u64 / 2) / Q as u64) & ((1 << d) - 1);
+                let mut got = 0u64;
+                for b in 0..d {
+                    let bit = i * d + b;
+                    got |= (((r[bit / 8] >> (bit % 8)) & 1) as u64) << b;
+                }
+                assert_eq!(got, want, "coeff {}", c);
+            }
+            start += (KYBER_K * KYBER_N) as i32;
+        }
     }
 }
