@@ -1,5 +1,11 @@
 #[rustfmt::skip]
 fn main() {
+    // Custom cfgs used by the KAT tests and the fuzz targets, declared so
+    // that rustc's unexpected_cfgs lint stays quiet. Older cargo ignores
+    // these lines.
+    println!("cargo:rustc-check-cfg=cfg(kyber_kat)");
+    println!("cargo:rustc-check-cfg=cfg(fuzzing)");
+
     #[cfg(not(feature = "wasm"))]
     {
         #[cfg(feature = "avx2")]

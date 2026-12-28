@@ -32,7 +32,8 @@ fn uake_invalid_client_init_ciphertext() {
     assert_ne!(alice.shared_secret, bob.shared_secret);
 }
 
-// Corrupted public key sent to bob, detected by Alice
+// Corrupted public key sent to bob, detected by Alice. The corruption is
+// in the matrix seed so the key still passes the FIPS 203 modulus check.
 #[test]
 fn uake_invalid_client_init_publickey() {
     let mut rng = rand::thread_rng();
@@ -40,12 +41,28 @@ fn uake_invalid_client_init_publickey() {
     let mut bob = Uake::new();
     let bob_keys = keypair(&mut rng).unwrap();
     let mut client_init = alice.client_init(&bob_keys.public, &mut rng).unwrap();
-    client_init[..4].copy_from_slice(&[255u8; 4]);
+    client_init[KYBER_PUBLICKEYBYTES - 4..KYBER_PUBLICKEYBYTES].copy_from_slice(&[255u8; 4]);
     let server_send = bob
         .server_receive(client_init, &bob_keys.secret, &mut rng)
         .unwrap();
     assert!(!alice.client_confirm(server_send).is_err());
     assert_ne!(alice.shared_secret, bob.shared_secret);
+}
+
+// Public key with coefficients of 0xfff >= q sent to bob, rejected by Bob
+// (FIPS 203 section 7.2 modulus check)
+#[test]
+fn uake_invalid_client_init_publickey_modulus() {
+    let mut rng = rand::thread_rng();
+    let mut alice = Uake::new();
+    let mut bob = Uake::new();
+    let bob_keys = keypair(&mut rng).unwrap();
+    let mut client_init = alice.client_init(&bob_keys.public, &mut rng).unwrap();
+    client_init[..4].copy_from_slice(&[255u8; 4]);
+    assert_eq!(
+        bob.server_receive(client_init, &bob_keys.secret, &mut rng),
+        Err(KyberError::InvalidInput)
+    );
 }
 
 // Corrupted ciphertext sent back to Alice
@@ -98,6 +115,8 @@ fn ake_invalid_client_init_ciphertext() {
     assert_ne!(alice.shared_secret, bob.shared_secret);
 }
 
+// Corrupted ephemeral public key, in the matrix seed so that it still
+// passes the FIPS 203 modulus check
 #[test]
 fn ake_invalid_client_init_publickey() {
     let mut rng = rand::thread_rng();
@@ -106,7 +125,7 @@ fn ake_invalid_client_init_publickey() {
     let alice_keys = keypair(&mut rng).unwrap();
     let bob_keys = keypair(&mut rng).unwrap();
     let mut client_init = alice.client_init(&bob_keys.public, &mut rng).unwrap();
-    client_init[..4].copy_from_slice(&[255u8; 4]);
+    client_init[KYBER_PUBLICKEYBYTES - 4..KYBER_PUBLICKEYBYTES].copy_from_slice(&[255u8; 4]);
     let server_send = bob
         .server_receive(client_init, &alice_keys.public, &bob_keys.secret, &mut rng)
         .unwrap();
@@ -114,6 +133,23 @@ fn ake_invalid_client_init_publickey() {
         .client_confirm(server_send, &alice_keys.secret)
         .is_err());
     assert_ne!(alice.shared_secret, bob.shared_secret);
+}
+
+// Ephemeral public key with coefficients of 0xfff >= q, rejected by Bob
+// (FIPS 203 section 7.2 modulus check)
+#[test]
+fn ake_invalid_client_init_publickey_modulus() {
+    let mut rng = rand::thread_rng();
+    let mut alice = Ake::new();
+    let mut bob = Ake::new();
+    let alice_keys = keypair(&mut rng).unwrap();
+    let bob_keys = keypair(&mut rng).unwrap();
+    let mut client_init = alice.client_init(&bob_keys.public, &mut rng).unwrap();
+    client_init[..4].copy_from_slice(&[255u8; 4]);
+    assert_eq!(
+        bob.server_receive(client_init, &alice_keys.public, &bob_keys.secret, &mut rng),
+        Err(KyberError::InvalidInput)
+    );
 }
 
 #[test]

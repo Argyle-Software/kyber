@@ -6,6 +6,7 @@ package-lock.json
 /tests/KAT/tvecs*
 /tests/KAT/SHA256SUMS
 /tests/KAT/kyber
+/tests/KAT/kyber-90s
 /fuzz/hfuzz_target
 /fuzz/hfuzz_workspace
 /fuzz/target

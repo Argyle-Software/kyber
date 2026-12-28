@@ -1,10 +1,6 @@
-use crate::rng::randombytes;
 #[cfg(feature = "90s")]
 use crate::{aes256ctr::*, cbd::*};
-use crate::{
-    align::*, params::*, poly::*, polyvec::*, rejsample::*, symmetric::*, CryptoRng, KyberError,
-    RngCore,
-};
+use crate::{align::*, params::*, poly::*, polyvec::*, rejsample::*, symmetric::*};
 #[cfg(not(feature = "90s"))]
 use crate::{fips202::*, fips202x4::*};
 use core::arch::x86_64::*;
@@ -510,27 +506,26 @@ unsafe fn gen_matrix(a: &mut [Polyvec], seed: &[u8], transposed: bool) {
     }
 }
 
-pub fn indcpa_keypair<R>(
-    pk: &mut [u8],
-    sk: &mut [u8],
-    _seed: Option<(&[u8], &[u8])>,
-    _rng: &mut R,
-) -> Result<(), KyberError>
-where
-    R: CryptoRng + RngCore,
-{
+/// Name:  indcpa_keypair_derand
+///
+/// Description: K-PKE.KeyGen (FIPS 203 algorithm 13). Generates public and
+///  private key for the CPA-secure public-key encryption scheme underlying ML-KEM
+///
+/// Arguments: - [u8] pk: output public key (length KYBER_INDCPA_PUBLICKEYBYTES)
+///  - [u8] sk: output private key (length KYBER_INDCPA_SECRETKEYBYTES)
+///  - const [u8] coins: input randomness d (length KYBER_SYMBYTES)
+pub fn indcpa_keypair_derand(pk: &mut [u8], sk: &mut [u8], coins: &[u8]) {
     let mut a = [Polyvec::new(); KYBER_K];
     let (mut e, mut pkpv, mut skpv) = (Polyvec::new(), Polyvec::new(), Polyvec::new());
     let mut buf = [0u8; 2 * KYBER_SYMBYTES];
-    let mut randbuf = [0u8; 2 * KYBER_SYMBYTES];
 
-    if let Some(s) = _seed {
-        randbuf[..KYBER_SYMBYTES].copy_from_slice(&s.0);
-    } else {
-        randombytes(&mut randbuf, KYBER_SYMBYTES, _rng)?;
-    }
-
-    hash_g(&mut buf, &randbuf, KYBER_SYMBYTES);
+    // (rho, sigma) = G(d || k): the rank k is appended to the seed so that
+    // the three parameter sets expand a seed to unrelated keys
+    // (FIPS 203 algorithm 13, footnote 1)
+    let mut extcoins = [0u8; KYBER_SYMBYTES + 1];
+    extcoins[..KYBER_SYMBYTES].copy_from_slice(&coins[..KYBER_SYMBYTES]);
+    extcoins[KYBER_SYMBYTES] = KYBER_K as u8;
+    hash_g(&mut buf, &extcoins, KYBER_SYMBYTES + 1);
 
     let (publicseed, noiseseed) = buf.split_at(KYBER_SYMBYTES);
     gen_a(&mut a, publicseed);
@@ -645,7 +640,6 @@ where
 
     pack_sk(sk, &skpv);
     pack_pk(pk, &pkpv, publicseed);
-    Ok(())
 }
 
 pub fn indcpa_enc(c: &mut [u8], m: &[u8], pk: &[u8], coins: &[u8]) {
