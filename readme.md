@@ -12,7 +12,7 @@
 [![License](https://img.shields.io/crates/l/pqc_kyber)](https://github.com/Argyle-Software/kyber/blob/master/LICENSE-MIT)
 [![dependency status](https://deps.rs/crate/pqc_kyber/latest/status.svg)](https://deps.rs/crate/pqc_kyber)
 
-A rust implementation of the Kyber algorithm, a KEM standardised by the NIST Post-Quantum Standardization Project.
+A rust implementation of ML-KEM, the post-quantum key encapsulation mechanism standardised by NIST as [FIPS 203](https://doi.org/10.6028/NIST.FIPS.203) and formerly known as Kyber. It follows the [C reference implementation](https://github.com/pq-crystals/kyber/tree/standard) and is tested against its vectors.
 
 This library:
 * Is no_std compatible and needs no allocator, suitable for embedded devices. 
@@ -21,9 +21,11 @@ This library:
 * Compiles to WASM using wasm-bindgen and has a ready-to-use binary published on NPM.
 
 
-See the [**features**](#features) section for different options regarding security levels and modes of operation. The default security setting is kyber768.
+See the [**features**](#features) section for different options regarding security levels and modes of operation. The default security setting is kyber768 (ML-KEM-768).
 
-It is recommended to use Kyber in a hybrid system alongside a traditional key exchange algorithm such as X25519. 
+Version 0.8 implements the final FIPS 203 standard. Its keys, ciphertexts and shared secrets are not interoperable with the Kyber round 3 scheme of earlier versions, see the [changelog](./CHANGELOG.md).
+
+It is recommended to use ML-KEM in a hybrid system alongside a traditional key exchange algorithm such as X25519. 
 
 Please also read the [**security considerations**](#security-considerations) before use.
 
@@ -66,9 +68,18 @@ let shared_secret_bob = decapsulate(&ciphertext, &keys_bob.secret)?;
 assert_eq!(shared_secret_alice, shared_secret_bob);
 ```
 
+Keys can also be expanded from a 64 byte seed `d || z`, the seed form of the decapsulation key from FIPS 203 section 3.3:
+
+```rust
+let keys = derive(&seed)?;
+```
+
 ---
 
 ### Unilaterally Authenticated Key Exchange
+
+The key exchanges below come from the Kyber round 3 reference code and are not part of FIPS 203.
+
 ```rust
 let mut rng = rand::thread_rng();
 
@@ -122,11 +133,11 @@ assert_eq!(alice.shared_secret, bob.shared_secret);
 ## Errors
 The KyberError enum has two variants:
 
-* **InvalidInput** - One or more inputs to a function are incorrectly sized. A possible cause of this is two parties using different security levels while trying to negotiate a key exchange.
-
-* **Decapsulation** - The ciphertext was unable to be authenticated. The shared secret was not decapsulated.
+* **InvalidInput** - One or more inputs to a function are incorrectly sized, or a key failed the input checks of FIPS 203 section 7: a public key with an encoded coefficient not below q, or a secret key whose stored hash of the public key does not match. A possible cause of a size mismatch is two parties using different security levels while trying to negotiate a key exchange.
 
 * **RandomBytesGeneration** - Error trying to fill random bytes (i.e external (hardware) RNG modules can fail).
+
+Decapsulating a ciphertext that was not made for the secret key is not an error. As specified by FIPS 203 the result is a pseudorandom "implicit rejection" key the sender cannot know, so protocols must confirm the shared secret.
 
 ---
 
@@ -136,29 +147,40 @@ If no security level is specified then kyber768 is used by default as recommende
 
 ```toml
 [dependencies]
-pqc_kyber = {version = "0.7.1", features = ["kyber512", "90s", "avx2"]}
+pqc_kyber = {version = "0.8.0", features = ["kyber512", "90s", "avx2"]}
 ```
 
 
 | Feature   | Description |
 |-----------|------------|
 | std | Enable the standard library |
-| kyber512  | Enables kyber512 mode, with a security level roughly equivalent to AES-128.|
-| kyber1024 | Enables kyber1024 mode, with a security level roughly equivalent to AES-256.  A compile-time error is raised if more than one security level is specified.|
-| 90s | Uses AES256 in counter mode and SHA2 as a replacement for SHAKE. This can provide hardware speedups in some cases.|
+| kyber512  | Enables ML-KEM-512, with a security level roughly equivalent to AES-128.|
+| kyber1024 | Enables ML-KEM-1024, with a security level roughly equivalent to AES-256.  A compile-time error is raised if more than one security level is specified.|
+| 90s | Uses AES256 in counter mode and SHA2 as a replacement for SHAKE and SHA-3. This can provide hardware speedups in some cases. Not ML-KEM, see [90s mode](#90s-mode).|
 | 90s-fixslice | Uses a fixslice implementation of AES256 by RustCrypto, this provides greater side-channel attack resistance, especially on embedded platforms |
 | avx2 | On x86_64 platforms enable the optimized version. This flag is will cause a compile error on other architectures. |
 | wasm | For compiling to WASM targets|
 | nasm | Uses Netwide Assembler avx2 code instead of GAS for portability. Requires a nasm compiler: https://www.nasm.us/ | 
 | zeroize | This will zero out the key exchange structs on drop using the [zeroize](https://docs.rs/zeroize/latest/zeroize/) crate |
 | benchmarking |  Enables the criterion benchmarking suite |
+
+### 90s mode
+
+Kyber round 3 defined a "90s" variant using AES-256-CTR, SHA-256 and SHA-512 instead of SHAKE and SHA-3, for platforms with hardware acceleration of the older primitives. FIPS 203 only allows the SHA-3 functions, so ML-KEM has no such variant and the reference implementation deleted it. The `90s` feature of this crate is kept as the round 3 primitives applied to the ML-KEM construction:
+
+* H = SHA-256, G = SHA-512, PRF and XOF = AES-256-CTR, exactly as in Kyber-90s.
+* J, the implicit rejection function ML-KEM added, is SHA-512/256 of `z || ciphertext`. FIPS 203 chose SHAKE256 for J to make it a different function from H; SHA-512/256 is the SHA-2 function distinct from both H and G that needs nothing beyond the SHA-512 compression function the mode already uses.
+* The round 3 KDF over `K || H(c)` is gone, the shared secret is taken from G as in ML-KEM.
+
+Its keys, ciphertexts and shared secrets are not interoperable with ML-KEM or with Kyber-90s. The test vectors for it are generated by applying the same changes to the round 3 C reference code, see the [KAT readme](./tests/KAT/readme.md). Use it only if you control both ends.
+
 ---
 
 ## Testing
 
 The [run_all_tests](tests/run_all_tests.sh) script will traverse all possible codepaths by running a matrix of the security levels, variants and crate features.
 
-Known Answer Tests require deterministic rng seeds, enable `kyber_kat` in `RUSTFLAGS`to use them. 
+Known Answer Tests check against the vectors of the C reference implementation, enable `kyber_kat` in `RUSTFLAGS` to use them. 
 Using this outside of `cargo test` will result in a compile-time error. 
 The test vector files are quite large, you will need to build them yourself from the C reference code. 
 There's a helper script to do this [here](./tests/KAT/build_kats.sh). 
@@ -234,7 +256,7 @@ npm run start
 
 While much care has been taken porting from the C reference codebase, this library has not undergone any third-party security auditing nor can any guarantees be made about the potential for underlying vulnerabilities in LWE cryptography or potential side-channel attacks arising from this implementation.
 
-Kyber is relatively new, it is advised to use it in a hybrid key exchange system alongside a traditional algorithm like X25519 rather than by itself. 
+ML-KEM is relatively new, it is advised to use it in a hybrid key exchange system alongside a traditional algorithm like X25519 rather than by itself. 
 
 For further reading the IETF have a draft construction for hybrid key exchange in TLS 1.3:
 
@@ -248,7 +270,7 @@ Please use at your own risk.
 
 ## About
 
-Kyber is an IND-CCA2-secure key encapsulation mechanism (KEM), whose security is based on the hardness of solving the learning-with-errors (LWE) problem over module lattices. It is the final standardised algorithm resulting from the [NIST post-quantum cryptography project](https://csrc.nist.gov/Projects/Post-Quantum-Cryptography).
+ML-KEM is an IND-CCA2-secure key encapsulation mechanism (KEM), whose security is based on the hardness of solving the learning-with-errors (LWE) problem over module lattices. It was submitted to the [NIST post-quantum cryptography project](https://csrc.nist.gov/Projects/Post-Quantum-Cryptography) as CRYSTALS-Kyber and standardised, with changes, as [FIPS 203](https://doi.org/10.6028/NIST.FIPS.203) in August 2024.
 
 The official website: https://pq-crystals.org/kyber/
 

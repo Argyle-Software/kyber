@@ -8,6 +8,8 @@ use crate::{
 
 /// Keypair generation with a provided RNG.
 ///
+/// ML-KEM.KeyGen (FIPS 203 algorithm 19)
+///
 /// ### Example
 /// ```
 /// # use pqc_kyber::*;
@@ -29,6 +31,11 @@ where
 /// Encapsulates a public key returning the ciphertext to send
 /// and the shared secret
 ///
+/// ML-KEM.Encaps (FIPS 203 algorithm 20). The public key is checked as
+/// required by FIPS 203 section 7.2: it must have the right length and
+/// every encoded coefficient must be below q, otherwise
+/// `KyberError::InvalidInput` is returned.
+///
 /// ### Example
 /// ```
 /// # use pqc_kyber::*;
@@ -42,17 +49,23 @@ pub fn encapsulate<R>(pk: &[u8], rng: &mut R) -> Encapsulated
 where
     R: CryptoRng + RngCore,
 {
-    if pk.len() != KYBER_PUBLICKEYBYTES {
-        return Err(KyberError::InvalidInput);
-    }
     let mut ct = [0u8; KYBER_CIPHERTEXTBYTES];
     let mut ss = [0u8; KYBER_SSBYTES];
     crypto_kem_enc(&mut ct, &mut ss, pk, rng, None)?;
     Ok((ct, ss))
 }
 
-/// Decapsulates ciphertext with a secret key, the result will contain
-/// a KyberError if decapsulation fails
+/// Decapsulates ciphertext with a secret key, returning the shared secret
+///
+/// ML-KEM.Decaps (FIPS 203 algorithm 21). The inputs are checked as
+/// required by FIPS 203 section 7.3: both must have the right length and
+/// the hash of the public key stored in the secret key must match,
+/// otherwise `KyberError::InvalidInput` is returned.
+///
+/// A ciphertext that was not produced for this secret key does not fail:
+/// ML-KEM uses implicit rejection, so the result is a pseudorandom key
+/// derived from the ciphertext and the secret `z` value, which the peer
+/// cannot know. Protocols built on this must confirm the key.
 ///
 /// ### Example
 /// ```
@@ -66,11 +79,8 @@ where
 /// #  Ok(())}
 /// ```
 pub fn decapsulate(ct: &[u8], sk: &[u8]) -> Decapsulated {
-    if ct.len() != KYBER_CIPHERTEXTBYTES || sk.len() != KYBER_SECRETKEYBYTES {
-        return Err(KyberError::InvalidInput);
-    }
     let mut ss = [0u8; KYBER_SSBYTES];
-    crypto_kem_dec(&mut ss, ct, sk);
+    crypto_kem_dec(&mut ss, ct, sk)?;
     Ok(ss)
 }
 
@@ -101,38 +111,33 @@ impl Keypair {
     }
 }
 
-struct DummyRng {}
-impl CryptoRng for DummyRng {}
-impl RngCore for DummyRng {
-    fn next_u32(&mut self) -> u32 {
-        panic!()
-    }
-    fn next_u64(&mut self) -> u64 {
-        panic!()
-    }
-    fn try_fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        panic!()
-    }
-    fn fill_bytes(&mut self, _dest: &mut [u8]) {
-        panic!()
-    }
-}
-
-/// Deterministically derive a keypair from a seed as specified
-/// in draft-schwabe-cfrg-kyber.
+/// Deterministically derive a keypair from a 64 byte seed.
+///
+/// ML-KEM.KeyGen_internal(d, z) (FIPS 203 algorithm 16) with
+/// `seed = d || z`. This is the seed form of the decapsulation key that
+/// FIPS 203 section 3.3 allows to be stored instead of the expanded key,
+/// so the output matches any other ML-KEM implementation expanding the
+/// same seed at the same security level. The seed is as sensitive as the
+/// secret key.
+///
+/// ### Example
+/// ```
+/// # use pqc_kyber::*;
+/// # fn main() -> Result<(), KyberError> {
+/// let mut rng = rand::thread_rng();
+/// let mut seed = [0u8; 64];
+/// rng.fill_bytes(&mut seed);
+/// let keys = derive(&seed)?;
+/// assert_eq!(keys, derive(&seed)?);
+/// # Ok(())}
+/// ```
 pub fn derive(seed: &[u8]) -> Result<Keypair, KyberError> {
-    let mut public = [0u8; KYBER_PUBLICKEYBYTES];
-    let mut secret = [0u8; KYBER_SECRETKEYBYTES];
-    let mut _rng = DummyRng {};
-    if seed.len() != 64 {
+    if seed.len() != 2 * KYBER_SYMBYTES {
         return Err(KyberError::InvalidInput);
     }
-    crypto_kem_keypair(
-        &mut public,
-        &mut secret,
-        &mut _rng,
-        Some((&seed[..32], &seed[32..])),
-    )?;
+    let mut public = [0u8; KYBER_PUBLICKEYBYTES];
+    let mut secret = [0u8; KYBER_SECRETKEYBYTES];
+    crypto_kem_keypair_derand(&mut public, &mut secret, seed);
     Ok(Keypair { public, secret })
 }
 

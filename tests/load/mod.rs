@@ -3,44 +3,51 @@ use std::fs::File;
 use std::io::{prelude::*, BufReader};
 use std::path::PathBuf;
 
-// Known Answer Tests
+/// One Known Answer Test as printed by the C reference implementation's
+/// `test_vectors` program (six `Label: hex` lines per test).
 #[derive(Debug)]
 pub struct Kat {
-    // Deterministic RNG buffers
-    pub keygen_buffer1: String,
-    pub keygen_buffer2: String,
-    pub encap_buffer: String,
-    // Keys, Ciphertext and Shared Secret
-    pub pk: String,
-    pub sk: String,
-    pub ct: String,
-    pub ss: String,
+    pub pk: Vec<u8>,
+    pub sk: Vec<u8>,
+    pub ct: Vec<u8>,
+    /// Shared secret from encapsulation ("Shared Secret B")
+    pub ss: Vec<u8>,
+    /// Shared secret from decapsulating `ct` ("Shared Secret A")
+    pub ss_dec: Vec<u8>,
+    /// Shared secret from decapsulating a random ciphertext
+    /// ("Pseudorandom shared Secret A"), i.e. the implicit rejection key
+    pub ss_rejected: Vec<u8>,
 }
 
-// Converts string octuples from tvec files into Kat structs
+const LABELS: [&str; 6] = [
+    "Public Key: ",
+    "Secret Key: ",
+    "Ciphertext: ",
+    "Shared Secret B: ",
+    "Shared Secret A: ",
+    "Pseudorandom shared Secret A: ",
+];
+
 impl From<&[String]> for Kat {
-    fn from(kat: &[String]) -> Self {
-        // Extract values from key:value lines
-        let values: Vec<String> = kat
-            .iter()
-            .map(|katline| {
-                let val: Vec<&str> = katline.split(": ").collect();
-                if val.len() > 1 {
-                    val[1].into()
-                } else {
-                    val[0].into()
-                }
-            })
-            .collect();
-        // Build KAT from values
+    fn from(lines: &[String]) -> Self {
+        let mut values = Vec::with_capacity(6);
+        for (line, label) in lines.iter().zip(LABELS.iter()) {
+            assert!(
+                line.starts_with(label),
+                "KAT file out of step: expected {:?}, got {:?}",
+                label,
+                &line[..line.len().min(40)]
+            );
+            values.push(decode_hex(&line[label.len()..]));
+        }
+        let mut values = values.into_iter();
         Kat {
-            keygen_buffer1: values[0].clone(),
-            keygen_buffer2: values[1].clone(),
-            pk: values[2].clone(),
-            sk: values[3].clone(),
-            encap_buffer: values[4].clone(),
-            ct: values[5].clone(),
-            ss: values[6].clone(),
+            pk: values.next().unwrap(),
+            sk: values.next().unwrap(),
+            ct: values.next().unwrap(),
+            ss: values.next().unwrap(),
+            ss_dec: values.next().unwrap(),
+            ss_rejected: values.next().unwrap(),
         }
     }
 }
@@ -76,7 +83,7 @@ fn get_kat_filepath() -> PathBuf {
 }
 
 fn load_file(filepath: PathBuf) -> File {
-    File::open(filepath).expect("Error loading KAT file")
+    File::open(filepath).expect("Error loading KAT file, see tests/KAT/readme.md")
 }
 
 fn parse_kats() -> Vec<String> {
@@ -87,10 +94,17 @@ fn parse_kats() -> Vec<String> {
         .collect()
 }
 
-// Packs chunks of lines into Kat structs
+/// Packs chunks of lines into Kat structs
 pub fn build_kats() -> Vec<Kat> {
     let lines = parse_kats();
-    let kats = lines.chunks_exact(8);
-    // Map String slices into Vec<KAT>
-    kats.map(|c| c.into()).collect::<Vec<Kat>>()
+    assert_eq!(lines.len() % 6, 0, "KAT file is not made of 6 line records");
+    lines.chunks_exact(6).map(|c| c.into()).collect()
+}
+
+/// Decodes a hex string into a vector of bytes
+pub fn decode_hex(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("Hex string decoding"))
+        .collect::<Vec<u8>>()
 }

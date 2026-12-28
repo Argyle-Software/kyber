@@ -1,0 +1,494 @@
+diff --git a/ref/Makefile b/ref/Makefile
+index 7004b73..911e51c 100644
+--- a/ref/Makefile
++++ b/ref/Makefile
+@@ -134,13 +134,13 @@ test_kex1024-90s: $(SOURCESNINETIES) $(HEADERSNINETIES) test_kex.c randombytes.c
+ 	$(CC) $(CFLAGS) -D KYBER_90S -DKYBER_K=4 $(SOURCESNINETIES) randombytes.c test_kex.c -o test_kex1024-90s
+ 
+ test_vectors512-90s: $(SOURCESNINETIES) $(HEADERSNINETIES) test_vectors.c
+-	$(CC) $(CFLAGS) -D KYBER_90S -DKYBER_K=2 $(SOURCESNINETIES) test_vectors.c -o test_vectors512-90s
++	$(CC) $(CFLAGS) -D KYBER_90S -DKYBER_K=2 $(SOURCESNINETIES) fips202.c test_vectors.c -o test_vectors512-90s
+ 
+ test_vectors768-90s: $(SOURCESNINETIES) $(HEADERSNINETIES) test_vectors.c
+-	$(CC) $(CFLAGS) -D KYBER_90S -DKYBER_K=3 $(SOURCESNINETIES) test_vectors.c -o test_vectors768-90s
++	$(CC) $(CFLAGS) -D KYBER_90S -DKYBER_K=3 $(SOURCESNINETIES) fips202.c test_vectors.c -o test_vectors768-90s
+ 
+ test_vectors1024-90s: $(SOURCESNINETIES) $(HEADERSNINETIES) test_vectors.c
+-	$(CC) $(CFLAGS) -D KYBER_90S -DKYBER_K=4 $(SOURCESNINETIES) test_vectors.c -o test_vectors1024-90s
++	$(CC) $(CFLAGS) -D KYBER_90S -DKYBER_K=4 $(SOURCESNINETIES) fips202.c test_vectors.c -o test_vectors1024-90s
+ 
+ test_speed512-90s: $(SOURCESNINETIES) $(HEADERSNINETIES) cpucycles.h cpucycles.c speed_print.h speed_print.c test_speed.c randombytes.c
+ 	$(CC) $(CFLAGS) -D KYBER_90S -DKYBER_K=2 $(SOURCESNINETIES) randombytes.c cpucycles.c speed_print.c test_speed.c -o test_speed512-90s
+diff --git a/ref/indcpa.c b/ref/indcpa.c
+index 60f4059..cbe423f 100644
+--- a/ref/indcpa.c
++++ b/ref/indcpa.c
+@@ -1,5 +1,6 @@
+ #include <stddef.h>
+ #include <stdint.h>
++#include <string.h>
+ #include "params.h"
+ #include "indcpa.h"
+ #include "polyvec.h"
+@@ -202,8 +203,9 @@ void gen_matrix(polyvec *a, const uint8_t seed[KYBER_SYMBYTES], int transposed)
+ *              - uint8_t *sk: pointer to output private key
+                               (of length KYBER_INDCPA_SECRETKEYBYTES bytes)
+ **************************************************/
+-void indcpa_keypair(uint8_t pk[KYBER_INDCPA_PUBLICKEYBYTES],
+-                    uint8_t sk[KYBER_INDCPA_SECRETKEYBYTES])
++void indcpa_keypair_derand(uint8_t pk[KYBER_INDCPA_PUBLICKEYBYTES],
++                    uint8_t sk[KYBER_INDCPA_SECRETKEYBYTES],
++                           const uint8_t coins[KYBER_SYMBYTES])
+ {
+   unsigned int i;
+   uint8_t buf[2*KYBER_SYMBYTES];
+@@ -212,8 +214,9 @@ void indcpa_keypair(uint8_t pk[KYBER_INDCPA_PUBLICKEYBYTES],
+   uint8_t nonce = 0;
+   polyvec a[KYBER_K], e, pkpv, skpv;
+ 
+-  randombytes(buf, KYBER_SYMBYTES);
+-  hash_g(buf, buf, KYBER_SYMBYTES);
++  memcpy(buf, coins, KYBER_SYMBYTES);
++  buf[KYBER_SYMBYTES] = KYBER_K;
++  hash_g(buf, buf, KYBER_SYMBYTES+1);
+ 
+   gen_a(a, publicseed);
+ 
+diff --git a/ref/indcpa.h b/ref/indcpa.h
+index 57bd5ea..c2ef60c 100644
+--- a/ref/indcpa.h
++++ b/ref/indcpa.h
+@@ -7,9 +7,10 @@
+ 
+ #define gen_matrix KYBER_NAMESPACE(gen_matrix)
+ void gen_matrix(polyvec *a, const uint8_t seed[KYBER_SYMBYTES], int transposed);
+-#define indcpa_keypair KYBER_NAMESPACE(indcpa_keypair)
+-void indcpa_keypair(uint8_t pk[KYBER_INDCPA_PUBLICKEYBYTES],
+-                    uint8_t sk[KYBER_INDCPA_SECRETKEYBYTES]);
++#define indcpa_keypair_derand KYBER_NAMESPACE(indcpa_keypair_derand)
++void indcpa_keypair_derand(uint8_t pk[KYBER_INDCPA_PUBLICKEYBYTES],
++                    uint8_t sk[KYBER_INDCPA_SECRETKEYBYTES],
++                           const uint8_t coins[KYBER_SYMBYTES]);
+ 
+ #define indcpa_enc KYBER_NAMESPACE(indcpa_enc)
+ void indcpa_enc(uint8_t c[KYBER_INDCPA_BYTES],
+diff --git a/ref/kem.c b/ref/kem.c
+index f376bd2..63abc10 100644
+--- a/ref/kem.c
++++ b/ref/kem.c
+@@ -1,11 +1,38 @@
+ #include <stddef.h>
+ #include <stdint.h>
++#include <string.h>
+ #include "params.h"
+ #include "kem.h"
+ #include "indcpa.h"
+ #include "verify.h"
+ #include "symmetric.h"
+ #include "randombytes.h"
++/*************************************************
++* Name:        crypto_kem_keypair_derand
++*
++* Description: Generates public and private key
++*              for CCA-secure Kyber key encapsulation mechanism
++*
++* Arguments:   - uint8_t *pk: pointer to output public key
++*                (an already allocated array of KYBER_PUBLICKEYBYTES bytes)
++*              - uint8_t *sk: pointer to output private key
++*                (an already allocated array of KYBER_SECRETKEYBYTES bytes)
++*              - uint8_t *coins: pointer to input randomness
++*                (an already allocated array filled with 2*KYBER_SYMBYTES random bytes)
++**
++* Returns 0 (success)
++**************************************************/
++int crypto_kem_keypair_derand(uint8_t *pk,
++                              uint8_t *sk,
++                              const uint8_t *coins)
++{
++  indcpa_keypair_derand(pk, sk, coins);
++  memcpy(sk+KYBER_INDCPA_SECRETKEYBYTES, pk, KYBER_PUBLICKEYBYTES);
++  hash_h(sk+KYBER_SECRETKEYBYTES-2*KYBER_SYMBYTES, pk, KYBER_PUBLICKEYBYTES);
++  /* Value z for pseudo-random output on reject */
++  memcpy(sk+KYBER_SECRETKEYBYTES-KYBER_SYMBYTES, coins+KYBER_SYMBYTES, KYBER_SYMBYTES);
++  return 0;
++}
+ 
+ /*************************************************
+ * Name:        crypto_kem_keypair
+@@ -23,18 +50,14 @@
+ int crypto_kem_keypair(uint8_t *pk,
+                        uint8_t *sk)
+ {
+-  size_t i;
+-  indcpa_keypair(pk, sk);
+-  for(i=0;i<KYBER_INDCPA_PUBLICKEYBYTES;i++)
+-    sk[i+KYBER_INDCPA_SECRETKEYBYTES] = pk[i];
+-  hash_h(sk+KYBER_SECRETKEYBYTES-2*KYBER_SYMBYTES, pk, KYBER_PUBLICKEYBYTES);
+-  /* Value z for pseudo-random output on reject */
+-  randombytes(sk+KYBER_SECRETKEYBYTES-KYBER_SYMBYTES, KYBER_SYMBYTES);
++  uint8_t coins[2*KYBER_SYMBYTES];
++  randombytes(coins, 2*KYBER_SYMBYTES);
++  crypto_kem_keypair_derand(pk, sk, coins);
+   return 0;
+ }
+ 
+ /*************************************************
+-* Name:        crypto_kem_enc
++* Name:        crypto_kem_enc_derand
+ *
+ * Description: Generates cipher text and shared
+ *              secret for given public key
+@@ -45,20 +68,21 @@ int crypto_kem_keypair(uint8_t *pk,
+ *                (an already allocated array of KYBER_SSBYTES bytes)
+ *              - const uint8_t *pk: pointer to input public key
+ *                (an already allocated array of KYBER_PUBLICKEYBYTES bytes)
+-*
++*              - const uint8_t *coins: pointer to input randomness
++*                (an already allocated array filled with KYBER_SYMBYTES random bytes)
++**
+ * Returns 0 (success)
+ **************************************************/
+-int crypto_kem_enc(uint8_t *ct,
+-                   uint8_t *ss,
+-                   const uint8_t *pk)
++int crypto_kem_enc_derand(uint8_t *ct,
++                          uint8_t *ss,
++                          const uint8_t *pk,
++                          const uint8_t *coins)
+ {
+   uint8_t buf[2*KYBER_SYMBYTES];
+   /* Will contain key, coins */
+   uint8_t kr[2*KYBER_SYMBYTES];
+ 
+-  randombytes(buf, KYBER_SYMBYTES);
+-  /* Don't release system RNG output */
+-  hash_h(buf, buf, KYBER_SYMBYTES);
++  memcpy(buf, coins, KYBER_SYMBYTES);
+ 
+   /* Multitarget countermeasure for coins + contributory KEM */
+   hash_h(buf+KYBER_SYMBYTES, pk, KYBER_PUBLICKEYBYTES);
+@@ -67,10 +91,32 @@ int crypto_kem_enc(uint8_t *ct,
+   /* coins are in kr+KYBER_SYMBYTES */
+   indcpa_enc(ct, buf, pk, kr+KYBER_SYMBYTES);
+ 
+-  /* overwrite coins in kr with H(c) */
+-  hash_h(kr+KYBER_SYMBYTES, ct, KYBER_CIPHERTEXTBYTES);
+-  /* hash concatenation of pre-k and H(c) to k */
+-  kdf(ss, kr, 2*KYBER_SYMBYTES);
++  memcpy(ss,kr,KYBER_SYMBYTES);
++  return 0;
++}
++
++/*************************************************
++* Name:        crypto_kem_enc
++*
++* Description: Generates cipher text and shared
++*              secret for given public key
++*
++* Arguments:   - uint8_t *ct: pointer to output cipher text
++*                (an already allocated array of KYBER_CIPHERTEXTBYTES bytes)
++*              - uint8_t *ss: pointer to output shared secret
++*                (an already allocated array of KYBER_SSBYTES bytes)
++*              - const uint8_t *pk: pointer to input public key
++*                (an already allocated array of KYBER_PUBLICKEYBYTES bytes)
++*
++* Returns 0 (success)
++**************************************************/
++int crypto_kem_enc(uint8_t *ct,
++                   uint8_t *ss,
++                   const uint8_t *pk)
++{
++  uint8_t coins[KYBER_SYMBYTES];
++  randombytes(coins, KYBER_SYMBYTES);
++  crypto_kem_enc_derand(ct, ss, pk, coins);
+   return 0;
+ }
+ 
+@@ -95,19 +141,17 @@ int crypto_kem_dec(uint8_t *ss,
+                    const uint8_t *ct,
+                    const uint8_t *sk)
+ {
+-  size_t i;
+   int fail;
+   uint8_t buf[2*KYBER_SYMBYTES];
+   /* Will contain key, coins */
+   uint8_t kr[2*KYBER_SYMBYTES];
+-  uint8_t cmp[KYBER_CIPHERTEXTBYTES];
++  uint8_t cmp[KYBER_CIPHERTEXTBYTES+KYBER_SYMBYTES];
+   const uint8_t *pk = sk+KYBER_INDCPA_SECRETKEYBYTES;
+ 
+   indcpa_dec(buf, ct, sk);
+ 
+   /* Multitarget countermeasure for coins + contributory KEM */
+-  for(i=0;i<KYBER_SYMBYTES;i++)
+-    buf[KYBER_SYMBYTES+i] = sk[KYBER_SECRETKEYBYTES-2*KYBER_SYMBYTES+i];
++  memcpy(buf+KYBER_SYMBYTES, sk+KYBER_SECRETKEYBYTES-2*KYBER_SYMBYTES, KYBER_SYMBYTES);
+   hash_g(kr, buf, 2*KYBER_SYMBYTES);
+ 
+   /* coins are in kr+KYBER_SYMBYTES */
+@@ -115,13 +159,11 @@ int crypto_kem_dec(uint8_t *ss,
+ 
+   fail = verify(ct, cmp, KYBER_CIPHERTEXTBYTES);
+ 
+-  /* overwrite coins in kr with H(c) */
+-  hash_h(kr+KYBER_SYMBYTES, ct, KYBER_CIPHERTEXTBYTES);
++  /* Compute rejection key */
++  rkprf(ss,sk+KYBER_SECRETKEYBYTES-KYBER_SYMBYTES,ct);
+ 
+-  /* Overwrite pre-k with z on re-encryption failure */
+-  cmov(kr, sk+KYBER_SECRETKEYBYTES-KYBER_SYMBYTES, KYBER_SYMBYTES, fail);
++  /* Copy true key to return buffer if fail is false */
++  cmov(ss,kr,KYBER_SYMBYTES,!fail);
+ 
+-  /* hash concatenation of pre-k and H(c) to k */
+-  kdf(ss, kr, 2*KYBER_SYMBYTES);
+   return 0;
+ }
+diff --git a/ref/kem.h b/ref/kem.h
+index 3f3eff6..519db06 100644
+--- a/ref/kem.h
++++ b/ref/kem.h
+@@ -29,9 +29,15 @@
+ #endif
+ #endif
+ 
++#define crypto_kem_keypair_derand KYBER_NAMESPACE(keypair_derand)
++int crypto_kem_keypair_derand(uint8_t *pk, uint8_t *sk, const uint8_t *coins);
++
+ #define crypto_kem_keypair KYBER_NAMESPACE(keypair)
+ int crypto_kem_keypair(uint8_t *pk, uint8_t *sk);
+ 
++#define crypto_kem_enc_derand KYBER_NAMESPACE(enc_derand)
++int crypto_kem_enc_derand(uint8_t *ct, uint8_t *ss, const uint8_t *pk, const uint8_t *coins);
++
+ #define crypto_kem_enc KYBER_NAMESPACE(enc)
+ int crypto_kem_enc(uint8_t *ct, uint8_t *ss, const uint8_t *pk);
+ 
+diff --git a/ref/sha2.h b/ref/sha2.h
+index 7e0b59c..3ce2a4a 100644
+--- a/ref/sha2.h
++++ b/ref/sha2.h
+@@ -10,5 +10,6 @@
+ void sha256(uint8_t out[32], const uint8_t *in, size_t inlen);
+ #define sha512 SHA2_NAMESPACE(sha512)
+ void sha512(uint8_t out[64], const uint8_t *in, size_t inlen);
++void sha512_256(uint8_t out[32], const uint8_t *in, size_t inlen);
+ 
+ #endif
+diff --git a/ref/sha512.c b/ref/sha512.c
+index 129e980..7cb5bd7 100644
+--- a/ref/sha512.c
++++ b/ref/sha512.c
+@@ -255,14 +255,14 @@ static const uint8_t iv[64] = {
+   0x5b,0xe0,0xcd,0x19,0x13,0x7e,0x21,0x79
+ } ;
+ 
+-void sha512(uint8_t out[64],const uint8_t *in,size_t inlen)
++static void sha512_iv(uint8_t out[64],const uint8_t *iv_,const uint8_t *in,size_t inlen)
+ {
+   uint8_t h[64];
+   uint8_t padded[256];
+   unsigned int i;
+   uint64_t bytes = inlen;
+ 
+-  for (i = 0;i < 64;++i) h[i] = iv[i];
++  for (i = 0;i < 64;++i) h[i] = iv_[i];
+ 
+   blocks(h,in,inlen);
+   in += inlen;
+@@ -300,3 +300,27 @@ void sha512(uint8_t out[64],const uint8_t *in,size_t inlen)
+ 
+   for (i = 0;i < 64;++i) out[i] = h[i];
+ }
++
++void sha512(uint8_t out[64],const uint8_t *in,size_t inlen)
++{
++  sha512_iv(out,iv,in,inlen);
++}
++
++static const uint8_t iv_512_256[64] = {
++  0x22,0x31,0x21,0x94,0xfc,0x2b,0xf7,0x2c,
++  0x9f,0x55,0x5f,0xa3,0xc8,0x4c,0x64,0xc2,
++  0x23,0x93,0xb8,0x6b,0x6f,0x53,0xb1,0x51,
++  0x96,0x38,0x77,0x19,0x59,0x40,0xea,0xbd,
++  0x96,0x28,0x3e,0xe2,0xa8,0x8e,0xff,0xe3,
++  0xbe,0x5e,0x1e,0x25,0x53,0x86,0x39,0x92,
++  0x2b,0x01,0x99,0xfc,0x2c,0x85,0xb8,0xaa,
++  0x0e,0xb7,0x2d,0xdc,0x81,0xc5,0x2c,0xa2
++} ;
++
++void sha512_256(uint8_t out[32],const uint8_t *in,size_t inlen)
++{
++  uint8_t h[64];
++  unsigned int i;
++  sha512_iv(h,iv_512_256,in,inlen);
++  for (i = 0;i < 32;++i) out[i] = h[i];
++}
+diff --git a/ref/symmetric-aes.c b/ref/symmetric-aes.c
+index 9d26333..2eea096 100644
+--- a/ref/symmetric-aes.c
++++ b/ref/symmetric-aes.c
+@@ -1,5 +1,6 @@
+ #include <stddef.h>
+ #include <stdint.h>
++#include <string.h>
+ #include "params.h"
+ #include "symmetric.h"
+ #include "aes256ctr.h"
+@@ -18,3 +19,23 @@ void kyber_aes256ctr_prf(uint8_t *out, size_t outlen, const uint8_t key[32], uin
+   expnonce[0] = nonce;
+   aes256ctr_prf(out, outlen, key, expnonce);
+ }
++
++/*************************************************
++* Name:        kyber_sha512_256_rkprf
++*
++* Description: 90s substitute for the ML-KEM function J (SHAKE256):
++*              SHA-512/256 of the concatenation of the implicit
++*              rejection value z and the ciphertext.
++*
++* Arguments:   - uint8_t *out: pointer to output (of length KYBER_SSBYTES)
++*              - const uint8_t *key: pointer to z (of length KYBER_SYMBYTES)
++*              - const uint8_t *input: pointer to the ciphertext
++*                                      (of length KYBER_CIPHERTEXTBYTES)
++**************************************************/
++void kyber_sha512_256_rkprf(uint8_t out[KYBER_SSBYTES], const uint8_t key[KYBER_SYMBYTES], const uint8_t input[KYBER_CIPHERTEXTBYTES])
++{
++  uint8_t buf[KYBER_SYMBYTES+KYBER_CIPHERTEXTBYTES];
++  memcpy(buf, key, KYBER_SYMBYTES);
++  memcpy(buf+KYBER_SYMBYTES, input, KYBER_CIPHERTEXTBYTES);
++  sha512_256(out, buf, sizeof(buf));
++}
+diff --git a/ref/symmetric-shake.c b/ref/symmetric-shake.c
+index 4d9560a..6a99071 100644
+--- a/ref/symmetric-shake.c
++++ b/ref/symmetric-shake.c
+@@ -49,3 +49,25 @@ void kyber_shake256_prf(uint8_t *out, size_t outlen, const uint8_t key[KYBER_SYM
+ 
+   shake256(out, outlen, extkey, sizeof(extkey));
+ }
++
++/*************************************************
++* Name:        kyber_shake256_prf
++*
++* Description: Usage of SHAKE256 as a PRF, concatenates secret and public input
++*              and then generates outlen bytes of SHAKE256 output
++*
++* Arguments:   - uint8_t *out: pointer to output
++*              - size_t outlen: number of requested output bytes
++*              - const uint8_t *key: pointer to the key (of length KYBER_SYMBYTES)
++*              - uint8_t nonce: single-byte nonce (public PRF input)
++**************************************************/
++void kyber_shake256_rkprf(uint8_t out[KYBER_SSBYTES], const uint8_t key[KYBER_SYMBYTES], const uint8_t input[KYBER_CIPHERTEXTBYTES])
++{
++  keccak_state s;
++
++  shake256_init(&s);
++  shake256_absorb(&s, key, KYBER_SYMBYTES);
++  shake256_absorb(&s, input, KYBER_CIPHERTEXTBYTES);
++  shake256_finalize(&s);
++  shake256_squeeze(out, KYBER_SSBYTES, &s);
++}
+diff --git a/ref/symmetric.h b/ref/symmetric.h
+index 28339e6..dc1d1ee 100644
+--- a/ref/symmetric.h
++++ b/ref/symmetric.h
+@@ -31,6 +31,10 @@ void kyber_aes256ctr_prf(uint8_t *out, size_t outlen, const uint8_t key[32], uin
+ #define prf(OUT, OUTBYTES, KEY, NONCE) kyber_aes256ctr_prf(OUT, OUTBYTES, KEY, NONCE)
+ #define kdf(OUT, IN, INBYTES) sha256(OUT, IN, INBYTES)
+ 
++#define kyber_sha512_256_rkprf KYBER_NAMESPACE(kyber_sha512_256_rkprf)
++void kyber_sha512_256_rkprf(uint8_t out[KYBER_SSBYTES], const uint8_t key[KYBER_SYMBYTES], const uint8_t input[KYBER_CIPHERTEXTBYTES]);
++#define rkprf(OUT, KEY, INPUT) kyber_sha512_256_rkprf(OUT, KEY, INPUT)
++
+ #else
+ 
+ #include "fips202.h"
+@@ -55,6 +59,10 @@ void kyber_shake256_prf(uint8_t *out, size_t outlen, const uint8_t key[KYBER_SYM
+ #define prf(OUT, OUTBYTES, KEY, NONCE) kyber_shake256_prf(OUT, OUTBYTES, KEY, NONCE)
+ #define kdf(OUT, IN, INBYTES) shake256(OUT, KYBER_SSBYTES, IN, INBYTES)
+ 
++#define kyber_shake256_rkprf KYBER_NAMESPACE(kyber_shake256_rkprf)
++void kyber_shake256_rkprf(uint8_t out[KYBER_SSBYTES], const uint8_t key[KYBER_SYMBYTES], const uint8_t input[KYBER_CIPHERTEXTBYTES]);
++#define rkprf(OUT, KEY, INPUT) kyber_shake256_rkprf(OUT, KEY, INPUT)
++
+ #endif /* KYBER_90S */
+ 
+ #endif /* SYMMETRIC_H */
+diff --git a/ref/test_vectors.c b/ref/test_vectors.c
+index 4cc4dc8..ed21bb6 100644
+--- a/ref/test_vectors.c
++++ b/ref/test_vectors.c
+@@ -6,52 +6,18 @@
+ #include <stdio.h>
+ #include "kem.h"
+ #include "randombytes.h"
++#include "fips202.h"
+ 
+ #define NTESTS 10000
+ 
+-static uint32_t seed[32] = {
+-  3,1,4,1,5,9,2,6,5,3,5,8,9,7,9,3,2,3,8,4,6,2,6,4,3,3,8,3,2,7,9,5
+-};
+-static uint32_t in[12];
+-static uint32_t out[8];
+-static int outleft = 0;
+ 
+-#define ROTATE(x,b) (((x) << (b)) | ((x) >> (32 - (b))))
+-#define MUSH(i,b) x = t[i] += (((x ^ seed[i]) + sum) ^ ROTATE(x,b));
+-
+-static void surf(void)
+-{
+-  uint32_t t[12]; uint32_t x; uint32_t sum = 0;
+-  int r; int i; int loop;
+-
+-  for (i = 0;i < 12;++i) t[i] = in[i] ^ seed[12 + i];
+-  for (i = 0;i < 8;++i) out[i] = seed[24 + i];
+-  x = t[11];
+-  for (loop = 0;loop < 2;++loop) {
+-    for (r = 0;r < 16;++r) {
+-      sum += 0x9e3779b9;
+-      MUSH(0,5) MUSH(1,7) MUSH(2,9) MUSH(3,13)
+-      MUSH(4,5) MUSH(5,7) MUSH(6,9) MUSH(7,13)
+-      MUSH(8,5) MUSH(9,7) MUSH(10,9) MUSH(11,13)
+-    }
+-    for (i = 0;i < 8;++i) out[i] ^= t[i + 4];
+-  }
+-}
++/* Initital state after absorbing empty string 
++ * Permute before squeeze is achieved by setting pos to SHAKE128_RATE */
++static keccak_state rngstate = {{0x1F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (1ULL << 63), 0, 0, 0, 0}, SHAKE128_RATE};
+ 
+ void randombytes(uint8_t *x,size_t xlen)
+ {
+-  while (xlen > 0) {
+-    if (!outleft) {
+-      if (!++in[0]) if (!++in[1]) if (!++in[2]) ++in[3];
+-      surf();
+-      outleft = 8;
+-    }
+-    *x = out[--outleft];
+-    printf("%02x", *x);
+-    ++x;
+-    --xlen;
+-  }
+-  printf("\n");
++  shake128_squeeze(x, xlen, &rngstate);
+ }
+ 
+ int main(void)
+@@ -99,6 +65,14 @@ int main(void)
+         return -1;
+       }
+     }
++
++    // Decapsulation of invalid (random) ciphertexts
++    randombytes(ct, KYBER_CIPHERTEXTBYTES); 
++    crypto_kem_dec(key_a, ct, sk);
++    printf("Pseudorandom shared Secret A: ");
++    for(j=0;j<CRYPTO_BYTES;j++)
++      printf("%02x",key_a[j]);
++    printf("\n");
+   }
+ 
+   return 0;

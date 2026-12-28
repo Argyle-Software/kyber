@@ -327,7 +327,7 @@ fn uake_init_a<R>(
 where
     R: CryptoRng + RngCore,
 {
-    crypto_kem_keypair(send, sk, rng, None)?;
+    crypto_kem_keypair(&mut send[..KYBER_PUBLICKEYBYTES], sk, rng, None)?;
     crypto_kem_enc(&mut send[KYBER_PUBLICKEYBYTES..], tk, pkb, rng, None)?;
     Ok(())
 }
@@ -344,12 +344,12 @@ where
     R: CryptoRng + RngCore,
 {
     let mut buf = [0u8; 2 * KYBER_SYMBYTES];
-    crypto_kem_enc(send, &mut buf, recv, rng, None)?;
+    crypto_kem_enc(send, &mut buf, &recv[..KYBER_PUBLICKEYBYTES], rng, None)?;
     crypto_kem_dec(
         &mut buf[KYBER_SYMBYTES..],
         &recv[KYBER_PUBLICKEYBYTES..],
         skb,
-    );
+    )?;
     kdf(k, &buf, 2 * KYBER_SYMBYTES);
     Ok(())
 }
@@ -357,7 +357,7 @@ where
 // Unilaterally authenticated key exchange computation by Alice
 fn uake_shared_a(k: &mut [u8], recv: &[u8], tk: &[u8], sk: &[u8]) -> Result<(), KyberError> {
     let mut buf = [0u8; 2 * KYBER_SYMBYTES];
-    crypto_kem_dec(&mut buf, recv, sk);
+    crypto_kem_dec(&mut buf, recv, sk)?;
     buf[KYBER_SYMBYTES..].copy_from_slice(tk);
     kdf(k, &buf, 2 * KYBER_SYMBYTES);
     Ok(())
@@ -374,7 +374,7 @@ fn ake_init_a<R>(
 where
     R: CryptoRng + RngCore,
 {
-    crypto_kem_keypair(send, sk, rng, None)?;
+    crypto_kem_keypair(&mut send[..KYBER_PUBLICKEYBYTES], sk, rng, None)?;
     crypto_kem_enc(&mut send[KYBER_PUBLICKEYBYTES..], tk, pkb, rng, None)?;
     Ok(())
 }
@@ -392,7 +392,13 @@ where
     R: CryptoRng + RngCore,
 {
     let mut buf = [0u8; 3 * KYBER_SYMBYTES];
-    crypto_kem_enc(send, &mut buf, recv, rng, None)?;
+    crypto_kem_enc(
+        &mut send[..KYBER_CIPHERTEXTBYTES],
+        &mut buf,
+        &recv[..KYBER_PUBLICKEYBYTES],
+        rng,
+        None,
+    )?;
     crypto_kem_enc(
         &mut send[KYBER_CIPHERTEXTBYTES..],
         &mut buf[KYBER_SYMBYTES..],
@@ -404,7 +410,7 @@ where
         &mut buf[2 * KYBER_SYMBYTES..],
         &recv[KYBER_PUBLICKEYBYTES..],
         skb,
-    );
+    )?;
     kdf(k, &buf, 3 * KYBER_SYMBYTES);
     Ok(())
 }
@@ -418,12 +424,12 @@ fn ake_shared_a(
     ska: &[u8],
 ) -> Result<(), KyberError> {
     let mut buf = [0u8; 3 * KYBER_SYMBYTES];
-    crypto_kem_dec(&mut buf, recv, sk);
+    crypto_kem_dec(&mut buf, &recv[..KYBER_CIPHERTEXTBYTES], sk)?;
     crypto_kem_dec(
         &mut buf[KYBER_SYMBYTES..],
         &recv[KYBER_CIPHERTEXTBYTES..],
         ska,
-    );
+    )?;
     buf[2 * KYBER_SYMBYTES..].copy_from_slice(tk);
     kdf(k, &buf, 3 * KYBER_SYMBYTES);
     Ok(())

@@ -1,11 +1,11 @@
-/// The security level of Kyber
+/// The security level: the ML-KEM module rank k
 ///
-/// Defaults to 3 (kyber768), will be 2 or 4 respectively when
+/// Defaults to 3 (ML-KEM-768), will be 2 or 4 respectively when
 /// kyber512 or kyber1024 are selected with feature flags.
 ///
-/// * Kyber-512 aims at security roughly equivalent to AES-128
-/// * Kyber-768 aims at security roughly equivalent to AES-192
-/// * Kyber-1024 aims at security roughly equivalent to AES-256
+/// * ML-KEM-512 (kyber512) aims at security roughly equivalent to AES-128
+/// * ML-KEM-768 (kyber768) aims at security roughly equivalent to AES-192
+/// * ML-KEM-1024 (kyber1024) aims at security roughly equivalent to AES-256
 pub const KYBER_K: usize = if cfg!(feature = "kyber512") {
     2
 } else if cfg!(feature = "kyber1024") {
@@ -16,8 +16,13 @@ pub const KYBER_K: usize = if cfg!(feature = "kyber512") {
 
 /// A boolean flag for whether 90's mode is activated.
 ///
-/// If true AES-CTR and SHA2 will be used as cryptographic primitives instead,
-/// which may have hardware speed-ups on certain platforms.
+/// If true AES-256-CTR and SHA-2 are used as cryptographic primitives instead
+/// of SHAKE and SHA-3, which may have hardware speed-ups on certain platforms.
+///
+/// This mode is not ML-KEM: FIPS 203 only has the SHA-3 primitives. It is the
+/// Kyber round 3 "90s" primitive set applied to the ML-KEM construction, see
+/// the crate docs. Keys, ciphertexts and shared secrets are not interoperable
+/// with standard ML-KEM.
 ///
 /// Defaults to false, set`features = ["90s"]` in Cargo.toml to enable.
 pub const KYBER_90S: bool = cfg!(feature = "90s");

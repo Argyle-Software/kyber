@@ -2,70 +2,91 @@ use crate::rng::randombytes;
 use crate::{error::KyberError, indcpa::*, params::*, symmetric::*, verify::*};
 use rand_core::{CryptoRng, RngCore};
 
-/// Name:  crypto_kem_keypair
+// Layout of the decapsulation key, FIPS 203 algorithm 16 line 4:
+// dk = dk_pke || ek || H(ek) || z
+const SK_EK: usize = KYBER_INDCPA_SECRETKEYBYTES;
+const SK_HEK: usize = KYBER_SECRETKEYBYTES - 2 * KYBER_SYMBYTES;
+const SK_Z: usize = KYBER_SECRETKEYBYTES - KYBER_SYMBYTES;
+
+/// ML-KEM.KeyGen (FIPS 203 algorithm 19)
 ///
-/// Description: Generates public and private key
-///  for CCA-secure Kyber key encapsulation mechanism
-///
-/// Arguments:   - [u8] pk: output public key (an already allocated array of CRYPTO_PUBLICKEYBYTES bytes)
-///  - [u8] sk: output private key (an already allocated array of CRYPTO_SECRETKEYBYTES bytes)
+/// Generates an encapsulation key `pk` and a decapsulation key `sk`.
+/// The 64 bytes of randomness `(d, z)` come from `rng`, or from `seed`
+/// when one is given (two 32 byte slices, used by [`derive`](crate::derive)
+/// and the Known Answer Tests).
 pub fn crypto_kem_keypair<R>(
     pk: &mut [u8],
     sk: &mut [u8],
-    _rng: &mut R,
-    _seed: Option<(&[u8], &[u8])>,
+    rng: &mut R,
+    seed: Option<(&[u8], &[u8])>,
 ) -> Result<(), KyberError>
 where
     R: RngCore + CryptoRng,
 {
-    const PK_START: usize = KYBER_SECRETKEYBYTES - (2 * KYBER_SYMBYTES);
-    const SK_START: usize = KYBER_SECRETKEYBYTES - KYBER_SYMBYTES;
-    const END: usize = KYBER_INDCPA_PUBLICKEYBYTES + KYBER_INDCPA_SECRETKEYBYTES;
-
-    indcpa_keypair(pk, sk, _seed, _rng)?;
-
-    sk[KYBER_INDCPA_SECRETKEYBYTES..END].copy_from_slice(&pk[..KYBER_INDCPA_PUBLICKEYBYTES]);
-    hash_h(&mut sk[PK_START..], pk, KYBER_PUBLICKEYBYTES);
-
-    if let Some(s) = _seed {
-        sk[SK_START..].copy_from_slice(s.1)
-    } else {
-        randombytes(&mut sk[SK_START..], KYBER_SYMBYTES, _rng)?;
+    let mut coins = [0u8; 2 * KYBER_SYMBYTES];
+    match seed {
+        Some((d, z)) => {
+            coins[..KYBER_SYMBYTES].copy_from_slice(&d[..KYBER_SYMBYTES]);
+            coins[KYBER_SYMBYTES..].copy_from_slice(&z[..KYBER_SYMBYTES]);
+        }
+        None => randombytes(&mut coins, 2 * KYBER_SYMBYTES, rng)?,
     }
+    crypto_kem_keypair_derand(pk, sk, &coins);
     Ok(())
 }
 
-/// Name:  crypto_kem_enc
+/// ML-KEM.KeyGen_internal(d, z) (FIPS 203 algorithm 16)
 ///
-/// Description: Generates cipher text and shared
-///  secret for given public key
+/// `coins` is the 64 byte seed `d || z`.
+pub fn crypto_kem_keypair_derand(pk: &mut [u8], sk: &mut [u8], coins: &[u8]) {
+    indcpa_keypair_derand(pk, sk, &coins[..KYBER_SYMBYTES]);
+    sk[SK_EK..SK_HEK].copy_from_slice(&pk[..KYBER_PUBLICKEYBYTES]);
+    hash_h(&mut sk[SK_HEK..SK_Z], pk, KYBER_PUBLICKEYBYTES);
+    // Value z for pseudo-random output on reject
+    sk[SK_Z..].copy_from_slice(&coins[KYBER_SYMBYTES..2 * KYBER_SYMBYTES]);
+}
+
+/// ML-KEM.Encaps (FIPS 203 algorithm 20)
 ///
-/// Arguments:   - [u8] ct:   output cipher text (an already allocated array of CRYPTO_CIPHERTEXTBYTES bytes)
-///  - [u8] ss:   output shared secret (an already allocated array of CRYPTO_BYTES bytes)
-///  - const [u8] pk: input public key (an already allocated array of CRYPTO_PUBLICKEYBYTES bytes)
+/// Writes the ciphertext to `ct` and the shared secret to `ss`. The 32
+/// random bytes `m` come from `rng`, or from `seed` when one is given.
+/// The encapsulation key is checked first (FIPS 203 section 7.2).
 pub fn crypto_kem_enc<R>(
     ct: &mut [u8],
     ss: &mut [u8],
     pk: &[u8],
-    _rng: &mut R,
-    _seed: Option<&[u8]>,
+    rng: &mut R,
+    seed: Option<&[u8]>,
 ) -> Result<(), KyberError>
 where
     R: RngCore + CryptoRng,
 {
-    let mut kr = [0u8; 2 * KYBER_SYMBYTES];
-    let mut buf = [0u8; 2 * KYBER_SYMBYTES];
-    let mut randbuf = [0u8; 2 * KYBER_SYMBYTES];
-
-    // Deterministic randbuf for KAT's
-    if let Some(s) = _seed {
-        randbuf[..KYBER_SYMBYTES].copy_from_slice(s);
-    } else {
-        randombytes(&mut randbuf, KYBER_SYMBYTES, _rng)?;
+    let mut m = [0u8; KYBER_SYMBYTES];
+    match seed {
+        Some(s) => m.copy_from_slice(&s[..KYBER_SYMBYTES]),
+        None => randombytes(&mut m, KYBER_SYMBYTES, rng)?,
     }
+    crypto_kem_enc_derand(ct, ss, pk, &m)
+}
 
-    // Don't release system RNG output
-    hash_h(&mut buf, &randbuf, KYBER_SYMBYTES);
+/// ML-KEM.Encaps_internal(ek, m) (FIPS 203 algorithm 17)
+///
+/// Fails with `InvalidInput` if `pk` has the wrong length or does not
+/// pass the modulus check of FIPS 203 section 7.2.
+pub fn crypto_kem_enc_derand(
+    ct: &mut [u8],
+    ss: &mut [u8],
+    pk: &[u8],
+    coins: &[u8],
+) -> Result<(), KyberError> {
+    if pk.len() != KYBER_PUBLICKEYBYTES || !ek_modulus_check(pk) {
+        return Err(KyberError::InvalidInput);
+    }
+    let mut buf = [0u8; 2 * KYBER_SYMBYTES];
+    // Will contain key, coins
+    let mut kr = [0u8; 2 * KYBER_SYMBYTES];
+
+    buf[..KYBER_SYMBYTES].copy_from_slice(&coins[..KYBER_SYMBYTES]);
 
     // Multitarget countermeasure for coins + contributory KEM
     hash_h(&mut buf[KYBER_SYMBYTES..], pk, KYBER_PUBLICKEYBYTES);
@@ -74,54 +95,82 @@ where
     // coins are in kr[KYBER_SYMBYTES..]
     indcpa_enc(ct, &buf, pk, &kr[KYBER_SYMBYTES..]);
 
-    // overwrite coins in kr with H(c)
-    hash_h(&mut kr[KYBER_SYMBYTES..], ct, KYBER_CIPHERTEXTBYTES);
-
-    // hash concatenation of pre-k and H(c) to k
-    kdf(ss, &kr, 2 * KYBER_SYMBYTES);
+    ss[..KYBER_SSBYTES].copy_from_slice(&kr[..KYBER_SSBYTES]);
     Ok(())
 }
 
-/// Name:  crypto_kem_dec
+/// ML-KEM.Decaps (FIPS 203 algorithm 21)
 ///
-/// Description: Generates shared secret for given
-///  cipher text and private key
+/// Writes the shared secret to `ss`. If the ciphertext was not produced
+/// for `sk`, `ss` is the implicit rejection key `J(z || ct)`, which is
+/// indistinguishable from a real shared secret for anyone without `z`.
 ///
-/// Arguments:   - [u8] ss:   output shared secret (an already allocated array of CRYPTO_BYTES bytes)
-///  - const [u8] ct: input cipher text (an already allocated array of CRYPTO_CIPHERTEXTBYTES bytes)
-///  - const [u8] sk: input private key (an already allocated array of CRYPTO_SECRETKEYBYTES bytes)
-///
-/// On failure, ss will contain a pseudo-random value.
-pub fn crypto_kem_dec(ss: &mut [u8], ct: &[u8], sk: &[u8]) {
+/// Fails with `InvalidInput` if `ct` or `sk` have the wrong length or
+/// `sk` does not pass the hash check of FIPS 203 section 7.3.
+pub fn crypto_kem_dec(ss: &mut [u8], ct: &[u8], sk: &[u8]) -> Result<(), KyberError> {
+    if ct.len() != KYBER_CIPHERTEXTBYTES || sk.len() != KYBER_SECRETKEYBYTES || !dk_hash_check(sk) {
+        return Err(KyberError::InvalidInput);
+    }
     let mut buf = [0u8; 2 * KYBER_SYMBYTES];
+    // Will contain key, coins
     let mut kr = [0u8; 2 * KYBER_SYMBYTES];
     let mut cmp = [0u8; KYBER_CIPHERTEXTBYTES];
-    let mut pk = [0u8; KYBER_INDCPA_PUBLICKEYBYTES];
-
-    pk.copy_from_slice(&sk[KYBER_INDCPA_SECRETKEYBYTES..][..KYBER_INDCPA_PUBLICKEYBYTES]);
+    let pk = &sk[SK_EK..SK_HEK];
 
     indcpa_dec(&mut buf, ct, sk);
 
     // Multitarget countermeasure for coins + contributory KEM
-    const START: usize = KYBER_SECRETKEYBYTES - 2 * KYBER_SYMBYTES;
-    const END: usize = KYBER_SECRETKEYBYTES - KYBER_SYMBYTES;
-    buf[KYBER_SYMBYTES..].copy_from_slice(&sk[START..END]);
+    buf[KYBER_SYMBYTES..].copy_from_slice(&sk[SK_HEK..SK_Z]);
     hash_g(&mut kr, &buf, 2 * KYBER_SYMBYTES);
 
     // coins are in kr[KYBER_SYMBYTES..]
-    indcpa_enc(&mut cmp, &buf, &pk, &kr[KYBER_SYMBYTES..]);
+    indcpa_enc(&mut cmp, &buf, pk, &kr[KYBER_SYMBYTES..]);
     let fail = verify(ct, &cmp, KYBER_CIPHERTEXTBYTES);
-    // overwrite coins in kr with H(c)
-    hash_h(&mut kr[KYBER_SYMBYTES..], ct, KYBER_CIPHERTEXTBYTES);
-    // Overwrite pre-k with z on re-encryption failure
-    cmov(&mut kr, &sk[END..], KYBER_SYMBYTES, fail);
-    // hash concatenation of pre-k and H(c) to k
-    kdf(ss, &kr, 2 * KYBER_SYMBYTES);
+
+    // Compute rejection key
+    rkprf(ss, &sk[SK_Z..], ct);
+
+    // Copy true key to return buffer if fail is false
+    cmov(ss, &kr, KYBER_SSBYTES, fail ^ 1);
+    Ok(())
+}
+
+/// Encapsulation key modulus check, FIPS 203 section 7.2.
+///
+/// `ByteEncode12(ByteDecode12(ek[0..384k])) == ek[0..384k]`, which holds
+/// exactly when every 12 bit coefficient is in `[0, q)`. The key is public,
+/// so this needs no constant time treatment.
+fn ek_modulus_check(pk: &[u8]) -> bool {
+    let mut ok = true;
+    for c in pk[..KYBER_POLYVECBYTES].chunks_exact(3) {
+        let t0 = c[0] as u16 | ((c[1] as u16 & 0x0f) << 8);
+        let t1 = (c[1] as u16 >> 4) | ((c[2] as u16) << 4);
+        ok &= t0 < KYBER_Q as u16 && t1 < KYBER_Q as u16;
+    }
+    ok
+}
+
+/// Decapsulation key hash check, FIPS 203 section 7.3.
+///
+/// `H(dk[384k..768k+32]) == dk[768k+32..768k+64]`, i.e. the stored hash of
+/// the encapsulation key must match the encapsulation key.
+fn dk_hash_check(sk: &[u8]) -> bool {
+    let mut h = [0u8; KYBER_SYMBYTES];
+    hash_h(&mut h, &sk[SK_EK..SK_HEK], KYBER_PUBLICKEYBYTES);
+    verify(&h, &sk[SK_HEK..SK_Z], KYBER_SYMBYTES) == 0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn keypair() -> ([u8; KYBER_PUBLICKEYBYTES], [u8; KYBER_SECRETKEYBYTES]) {
+        let mut rng = rand::thread_rng();
+        let mut pk = [0u8; KYBER_PUBLICKEYBYTES];
+        let mut sk = [0u8; KYBER_SECRETKEYBYTES];
+        crypto_kem_keypair(&mut pk, &mut sk, &mut rng, None).unwrap();
+        (pk, sk)
+    }
 
     // cmov must copy every byte when b == 1 and none when b == 0, for
     // lengths on both sides of the 32 byte vector width.
@@ -152,16 +201,14 @@ mod tests {
     }
 
     // Regression test for RUSTSEC-2026-0290. Decapsulating an invalid
-    // ciphertext must return the implicit rejection key KDF(z || H(c)),
-    // which is independent of the decrypted plaintext.
+    // ciphertext must return the implicit rejection key J(z || c), which
+    // is independent of the decrypted plaintext.
     #[test]
     fn decaps_invalid_ciphertext_uses_implicit_rejection() {
         let mut rng = rand::thread_rng();
-        let mut pk = [0u8; KYBER_PUBLICKEYBYTES];
-        let mut sk = [0u8; KYBER_SECRETKEYBYTES];
+        let (pk, sk) = keypair();
         let mut ct = [0u8; KYBER_CIPHERTEXTBYTES];
         let mut ss = [0u8; KYBER_SSBYTES];
-        crypto_kem_keypair(&mut pk, &mut sk, &mut rng, None).unwrap();
         crypto_kem_enc(&mut ct, &mut ss, &pk, &mut rng, None).unwrap();
 
         for flip in [0usize, KYBER_CIPHERTEXTBYTES / 2, KYBER_CIPHERTEXTBYTES - 1] {
@@ -169,15 +216,88 @@ mod tests {
             bad_ct[flip] ^= 1;
 
             let mut expected = [0u8; KYBER_SSBYTES];
-            let mut z_hc = [0u8; 2 * KYBER_SYMBYTES];
-            z_hc[..KYBER_SYMBYTES].copy_from_slice(&sk[KYBER_SECRETKEYBYTES - KYBER_SYMBYTES..]);
-            hash_h(&mut z_hc[KYBER_SYMBYTES..], &bad_ct, KYBER_CIPHERTEXTBYTES);
-            kdf(&mut expected, &z_hc, 2 * KYBER_SYMBYTES);
+            rkprf(&mut expected, &sk[SK_Z..], &bad_ct);
 
             let mut got = [0u8; KYBER_SSBYTES];
-            crypto_kem_dec(&mut got, &bad_ct, &sk);
+            crypto_kem_dec(&mut got, &bad_ct, &sk).unwrap();
             assert_eq!(got, expected, "implicit rejection not applied");
             assert_ne!(got, ss);
         }
+    }
+
+    // The seed (d, z) must land in the key exactly as FIPS 203 lays it out.
+    #[test]
+    fn keypair_derand_layout() {
+        let mut coins = [0u8; 2 * KYBER_SYMBYTES];
+        for (i, c) in coins.iter_mut().enumerate() {
+            *c = i as u8;
+        }
+        let mut pk = [0u8; KYBER_PUBLICKEYBYTES];
+        let mut sk = [0u8; KYBER_SECRETKEYBYTES];
+        crypto_kem_keypair_derand(&mut pk, &mut sk, &coins);
+
+        assert_eq!(&sk[SK_EK..SK_HEK], &pk[..]);
+        let mut h = [0u8; KYBER_SYMBYTES];
+        hash_h(&mut h, &pk, KYBER_PUBLICKEYBYTES);
+        assert_eq!(&sk[SK_HEK..SK_Z], &h[..]);
+        assert_eq!(&sk[SK_Z..], &coins[KYBER_SYMBYTES..]);
+        assert!(dk_hash_check(&sk));
+        assert!(ek_modulus_check(&pk));
+    }
+
+    // FIPS 203 section 7.2: a coefficient of q or more in the encoded
+    // public key must be rejected before encapsulation.
+    #[test]
+    fn encaps_rejects_coefficient_out_of_range() {
+        let mut rng = rand::thread_rng();
+        let (pk, _) = keypair();
+        let mut ct = [0u8; KYBER_CIPHERTEXTBYTES];
+        let mut ss = [0u8; KYBER_SSBYTES];
+
+        for coeff in [0usize, 1, KYBER_K * KYBER_N - 2, KYBER_K * KYBER_N - 1] {
+            let mut bad_pk = pk;
+            // 12 bit little-endian coefficients, two per three bytes
+            let byte = coeff / 2 * 3;
+            if coeff % 2 == 0 {
+                bad_pk[byte] = (KYBER_Q & 0xff) as u8;
+                bad_pk[byte + 1] = (bad_pk[byte + 1] & 0xf0) | ((KYBER_Q >> 8) as u8);
+            } else {
+                bad_pk[byte + 1] = (bad_pk[byte + 1] & 0x0f) | (((KYBER_Q & 0x0f) as u8) << 4);
+                bad_pk[byte + 2] = (KYBER_Q >> 4) as u8;
+            }
+            assert!(!ek_modulus_check(&bad_pk), "coefficient {}", coeff);
+            assert_eq!(
+                crypto_kem_enc(&mut ct, &mut ss, &bad_pk, &mut rng, None),
+                Err(KyberError::InvalidInput)
+            );
+        }
+        assert!(crypto_kem_enc(&mut ct, &mut ss, &pk, &mut rng, None).is_ok());
+    }
+
+    // FIPS 203 section 7.3: a decapsulation key whose stored H(ek) does
+    // not match its ek must be rejected.
+    #[test]
+    fn decaps_rejects_wrong_hash() {
+        let mut rng = rand::thread_rng();
+        let (pk, sk) = keypair();
+        let mut ct = [0u8; KYBER_CIPHERTEXTBYTES];
+        let mut ss = [0u8; KYBER_SSBYTES];
+        crypto_kem_enc(&mut ct, &mut ss, &pk, &mut rng, None).unwrap();
+
+        for flip in [SK_EK, SK_HEK, SK_Z - 1] {
+            let mut bad_sk = sk;
+            bad_sk[flip] ^= 1;
+            assert_eq!(
+                crypto_kem_dec(&mut ss, &ct, &bad_sk),
+                Err(KyberError::InvalidInput),
+                "byte {}",
+                flip
+            );
+        }
+        // Changing z or the PKE key is not detectable by the hash check
+        let mut other_sk = sk;
+        other_sk[0] ^= 1;
+        other_sk[SK_Z] ^= 1;
+        assert!(crypto_kem_dec(&mut ss, &ct, &other_sk).is_ok());
     }
 }

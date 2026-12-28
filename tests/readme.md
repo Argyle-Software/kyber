@@ -1,13 +1,13 @@
 # Testing
 
-Without any feature flags `cargo test` will run through the key exchange functions and some doctests for the selected security level and mode. Running the Known Answer Tests require deterministic rng buffers from the test vector files. These files are quite large, you will need to generate them yourself. Instructions for building the KAT files are [here](./KAT/readme.md). Otherwise you can run:
+Without any feature flags `cargo test` will run through the key exchange functions and some doctests for the selected security level and mode. The Known Answer Tests check the output against the test vectors of the C reference implementation. These files are quite large, you will need to generate them yourself. Instructions for building the KAT files are [here](./KAT/readme.md). Otherwise you can run:
 
 ```shell
 cd KAT
 ./build_kats.sh
 ```
 
-Which will clone the C reference repo, generate the KAT files, then rename and put them in the correct folder for testing.
+Which will clone the C reference repo, generate the KAT files and put them in the correct folder for testing. The vectors for the `90s` feature are generated from a patched copy of the round 3 reference code, see the [KAT readme](./KAT/readme.md).
 
 To run the known answer tests you will need to enable `kyber_kat` in `RUSTFLAGS`. To check different Kyber levels or 90's mode you will need to include those flags also. eg:
 ```bash
@@ -36,8 +36,8 @@ KAT=1 AVX2=1 NASM=1 ./run_all_tests.sh
 
 Test files:
 
-* [kat.rs](./kat.rs)  - Runs a battery of test vectors using the Known Answer Test file of the selected security level and mode. There are 10,000 KATs per file.
+* [kat.rs](./kat.rs)  - Runs a battery of test vectors using the Known Answer Test file of the selected security level and mode. There are 10,000 KATs per file, each covering key generation from the seed, encapsulation, decapsulation and the implicit rejection of a random ciphertext.
 
 * [kex.rs](./kex.rs) - Goes through a full key exchange procedure for both the UAKE and AKE functions.
 
-* [kem.rs](./kem.rs) - A single run of random key generation, encapsulation and decapsulation.
+* [kem.rs](./kem.rs) - Random key generation, encapsulation and decapsulation, seed derivation, and the FIPS 203 input checks.
